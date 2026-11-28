@@ -70,7 +70,11 @@ def generate_spec(svc: Service[t.Any], *, openapi_version: str = "3.0.2"):
             title=svc.name,
             description=svc.doc,
             version=svc.bento.tag.version or "None" if svc.bento else "None",
-            contact=Contact(name="BentoML Team", email="contact@bentoml.com"),
+            contact=(
+                svc.contact
+                if svc.contact is not None
+                else Contact(name="BentoML Team", email="contact@bentoml.com")
+            ),
         ),
         servers=[{"url": "."}],
         paths={

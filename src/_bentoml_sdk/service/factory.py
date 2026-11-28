@@ -24,8 +24,10 @@ from bentoml._internal.bento.build_config import BentoEnvSchema
 from bentoml._internal.configuration.containers import BentoMLContainer
 from bentoml._internal.context import ServiceContext
 from bentoml._internal.models import Model as StoredModel
+from bentoml._internal.service.openapi.specification import Contact
 from bentoml._internal.utils import deprecated
 from bentoml._internal.utils import dict_filter_none
+from bentoml._internal.utils.cattr import bentoml_cattr
 from bentoml._internal.utils.uri import join_paths
 from bentoml.exceptions import BentoMLConfigException
 from bentoml.exceptions import BentoMLException
@@ -61,6 +63,12 @@ class PathMetadata(t.TypedDict):
     mounted: bool
 
 
+class ServiceContactConfig(t.TypedDict, total=False):
+    name: str | None
+    url: str | None
+    email: str | None
+
+
 class ServiceEnvConfig(t.TypedDict, total=False):
     name: str
     value: str
@@ -81,6 +89,12 @@ def convert_envs(envs: t.List[ServiceEnvConfig]) -> t.List[BentoEnvSchema]:
     return [BentoEnvSchema(**env) for env in envs]
 
 
+def convert_contact(contact: ServiceContactConfig | Contact | None) -> Contact | None:
+    if contact is None or isinstance(contact, Contact):
+        return contact
+    return bentoml_cattr.structure(contact, Contact)
+
+
 class _DummyService:
     pass
 
@@ -94,6 +108,9 @@ class Service(t.Generic[T_co]):
     inner: type[T_co] = _DummyService
     image: t.Optional[Image] = None
     description: t.Optional[str] = None
+    contact: t.Optional[Contact] = attrs.field(
+        default=None, converter=convert_contact, kw_only=True
+    )
     path_prefix: str = ""
     envs: t.List[BentoEnvSchema] = attrs.field(factory=list, converter=convert_envs)
     labels: t.Dict[str, str] = attrs.field(factory=dict)
@@ -539,6 +556,7 @@ def service(
     name: str | None = None,
     image: Image | None = None,
     description: str | None = None,
+    contact: ServiceContactConfig | None = None,
     path_prefix: str | None = None,
     envs: list[ServiceEnvConfig] | None = None,
     labels: dict[str, str] | None = None,
@@ -555,6 +573,7 @@ def service(
     name: str | None = None,
     image: Image | None = None,
     description: str | None = None,
+    contact: ServiceContactConfig | None = None,
     path_prefix: str | None = None,
     envs: list[ServiceEnvConfig] | None = None,
     labels: dict[str, str] | None = None,
@@ -568,6 +587,9 @@ def service(
         name: The name of the service. Defaults to the class name.
         image: The image to use for the service.
         description: A description of the service.
+        contact: OpenAPI contact metadata with optional ``name``, ``url`` and
+            ``email`` fields. Omitted or ``None`` retains the BentoML contact;
+            an explicit mapping replaces it, including an empty mapping.
         path_prefix: A URL path prefix to apply to all API endpoints of this service.
             For example, setting ``path_prefix="/v1"`` will make an endpoint
             ``/predict`` available at ``/v1/predict``. This also applies to mounted
@@ -580,7 +602,10 @@ def service(
 
     Example:
 
-        @service(traffic={"timeout": 60})
+        @service(
+            traffic={"timeout": 60},
+            contact={"name": "My ML Team", "email": "ml@example.com"},
+        )
         class InferenceService:
             @api
             def predict(self, input: str) -> str:
@@ -591,6 +616,10 @@ def service(
     def decorator(inner: type[T]) -> Service[T]:
         if isinstance(inner, Service):
             raise TypeError("service() decorator can only be applied once")
+        # Existing custom service classes need no new keyword unless opted in.
+        contact_options: dict[str, t.Any] = (
+            {} if contact is None else {"contact": contact}
+        )
         return service_class(
             name=name or inner.__name__,
             config=config,
@@ -601,6 +630,7 @@ def service(
             envs=envs or [],
             labels=labels or {},
             cmd=cmd,
+            **contact_options,
         )
 
     return decorator(inner) if inner is not None else decorator

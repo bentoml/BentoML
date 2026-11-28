@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+import attrs
 import pydantic
+import pytest
+from cattrs.errors import ClassValidationError
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 import bentoml
+from _bentoml_sdk.service import Service as SDKService
 
 
 @bentoml.service(metrics={"enabled": False})
@@ -53,12 +58,67 @@ class Service:
         return {"value": self.model.get(key)}
 
 
-def test_simple_service():
-    with TestClient(app=Model.to_asgi()) as client:
-        resp = client.post("/get", json={"key": "hello"})
+@pytest.mark.parametrize(
+    ("options", "expected_contact"),
+    [
+        ({}, {"name": "BentoML Team", "email": "contact@bentoml.com"}),
+        ({"contact": None}, {"name": "BentoML Team", "email": "contact@bentoml.com"}),
+        (
+            {
+                "contact": {
+                    "name": "Example ML Team",
+                    "url": "https://example.org/support",
+                    "email": "ml@example.org",
+                }
+            },
+            {
+                "name": "Example ML Team",
+                "url": "https://example.org/support",
+                "email": "ml@example.org",
+            },
+        ),
+        ({"contact": {"email": "ml@example.org"}}, {"email": "ml@example.org"}),
+        ({"contact": {}}, {}),
+        ({"contact": {"email": None}}, {}),
+        ({"contact": {"name": 42}}, {"name": "42"}),
+    ],
+    ids=["omitted", "none", "full", "partial", "empty", "null-field", "coercion"],
+)
+def test_simple_service(options, expected_contact):
+    service = bentoml.service(Model.inner, metrics={"enabled": False}, **options)
+    baseline = Model.openapi_spec.asdict()
+    expected = {**baseline, "info": {**baseline["info"], "contact": expected_contact}}
+    assert service.openapi_spec.asdict() == expected
+    assert "contact" not in service.config
+    # Reconstructing an attrs service receives its already-structured Contact.
+    assert attrs.evolve(service).openapi_spec.asdict() == expected
 
+    with TestClient(app=service.to_asgi()) as client:
+        resp = client.post("/get", json={"key": "hello"})
         assert resp.status_code == 200
         assert resp.text == "world"
+        resp = client.get("/docs.json")
+        assert resp.status_code == 200
+        # JSON normalizes the OpenAPI mapping's integer response-status keys.
+        assert resp.json() == json.loads(json.dumps(expected))
+
+
+def test_service_contact_rejects_unknown_fields():
+    with pytest.raises(ClassValidationError):
+        bentoml.service(Model.inner, contact={"unexpected": "value"})
+
+
+@pytest.mark.parametrize("options", [{}, {"contact": None}])
+def test_service_class_without_contact_keyword(options):
+    class CustomService(SDKService):
+        def __init__(self, *args, **kwargs):
+            assert "contact" not in kwargs
+            super().__init__(*args, **kwargs)
+
+    service = bentoml.service(Model.inner, service_class=CustomService, **options)
+    assert service.openapi_spec.asdict() == Model.openapi_spec.asdict()
+    # Adding optional metadata must not shift existing positional arguments.
+    assert SDKService("Model", {}, Model.inner).inner is Model.inner
 
 
 def test_composed_service():
@@ -97,7 +157,7 @@ def test_service_root_input(tmp_path: Path):
 app = FastAPI()
 
 
-@bentoml.service(path_prefix="/test-path")
+@bentoml.service(path_prefix="/test-path", contact={"name": "Prefix Team"})
 @bentoml.asgi_app(app, path="/fastapi")
 class PrefixedService:
     @bentoml.api()
@@ -116,6 +176,10 @@ def test_service_with_path_prefix():
     with TestClient(app=PrefixedService.to_asgi(True)) as client:
         resp = client.get("/test-path")
         assert resp.status_code == 200
+
+        resp = client.get("/test-path/docs.json")
+        assert resp.status_code == 200
+        assert resp.json()["info"]["contact"] == {"name": "Prefix Team"}
 
         resp = client.get("/test-path/livez")
         assert resp.status_code == 200

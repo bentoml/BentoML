@@ -684,8 +684,11 @@ class AsyncHTTPClient(HTTPClient[httpx.AsyncClient]):
     ) -> t.AsyncGenerator[t.Any, None]:
         resp = await self._call(endpoint, args, kwargs)
         assert inspect.isasyncgen(resp)
-        async for data in resp:
-            yield data
+        try:
+            async for data in resp:
+                yield data
+        finally:
+            await resp.aclose()
 
     def __getattr__(self, name: str) -> t.Any:
         if not self._setup_done:

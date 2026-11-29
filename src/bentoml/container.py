@@ -395,7 +395,7 @@ def build(
     from ._internal.container import determine_container_tag
 
     # Run healthcheck
-    if not health(backend):
+    if not health(backend, run_as_root=kwargs.get("_run_as_root", False)):
         raise BentoMLException("Backend %s is not healthy." % backend)
 
     if "tag" not in kwargs:

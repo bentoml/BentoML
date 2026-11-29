@@ -294,8 +294,8 @@ class NdarrayContainer(DataContainer["ext.NpNDArray", "ext.NpNDArray"]):
 
         return cls.create_payload(
             pickle.dumps(batch),
-            batch.shape[batch_dim],
-            {"format": "default"},
+            batch_size=1,
+            meta={"format": "default"},
         )
 
     @classmethod

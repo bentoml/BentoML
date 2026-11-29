@@ -72,6 +72,17 @@ def test_ndarray_container(batch_dim: int):
     assert (restored_batch == batch).all()
 
 
+def test_ndarray_scalar_output():
+    output = np.array(42, dtype=np.int32)
+    payload = c.AutoContainer.to_payload(output, batch_dim=0)
+
+    assert payload.batch_size == 1
+    restored = c.AutoContainer.from_payload(payload)
+    assert restored.shape == ()
+    assert restored.dtype == output.dtype
+    np.testing.assert_array_equal(restored, output)
+
+
 @pytest.mark.parametrize("batch_dim_exc", [AssertionError])
 @pytest.mark.parametrize("wrong_batch_dim", [1, 19])
 def test_pandas_container(batch_dim_exc: t.Type[Exception], wrong_batch_dim: int):

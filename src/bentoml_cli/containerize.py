@@ -512,7 +512,7 @@ def containerize_command(  # type: ignore
     # Run healthcheck before containerizing
     # build will also run healthcheck, but we want to fail early.
     try:
-        container.health(backend)
+        container.health(backend, run_as_root=run_as_root)
     except subprocess.CalledProcessError:
         raise BentoMLException(f"Backend {backend} is not healthy")
 

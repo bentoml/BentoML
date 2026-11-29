@@ -31,21 +31,20 @@ def find_binary() -> str | None:
     return shutil.which("docker")
 
 
-def health() -> bool:
+def health(*, run_as_root: bool = False) -> bool:
     client = find_binary()
     if client is None:
         logger.warning(
             "Docker not found. Make sure it is installed and in your PATH. See https://docs.docker.com/get-docker/"
         )
         return False
+    command = [client, "version", "--format", "{{json .Server.Version}}"]
+    if run_as_root:
+        command.insert(0, "sudo")
     # next, we will check if given docker is > 18.09 for BuildKit support.
     v = re.match(
         r"(\d+)\.(\d+)\.(\d+)",  # handle pre-release versions of docker.
-        subprocess.check_output(
-            [client, "version", "--format", "{{json .Server.Version}}"]
-        )
-        .decode("utf-8")
-        .strip('\n"'),
+        subprocess.check_output(command).decode("utf-8").strip('\n"'),
     )
     assert v is not None
     if parse(v.group()) < parse("18.09") and int(os.getenv("DOCKER_BUILDKIT", 1)) == 1:

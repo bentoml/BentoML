@@ -375,19 +375,20 @@ def register_backend(
 
 
 @t.overload
-def health(backend: DefaultBuilder) -> bool: ...
+def health(backend: DefaultBuilder, *, run_as_root: bool = False) -> bool: ...
 
 
 @t.overload
-def health(backend: str) -> bool: ...
+def health(backend: str, *, run_as_root: bool = False) -> bool: ...
 
 
-def health(backend: str) -> bool:
+def health(backend: str, *, run_as_root: bool = False) -> bool:
     """
     Check if the backend is healthy.
 
     Args:
         backend: The name of the backend.
+        run_as_root: Run the Docker health command with sudo, as for the build.
 
     .. note::
 
@@ -397,7 +398,13 @@ def health(backend: str) -> bool:
     Returns:
         True if the backend is healthy, False otherwise.
     """
-    return get_backend(backend).health()
+    from . import docker
+
+    builder = get_backend(backend)
+    if run_as_root and builder.health is docker.health:
+        return docker.health(run_as_root=True)
+    # Registered custom backends retain their zero-argument health callback.
+    return builder.health()
 
 
 @t.overload

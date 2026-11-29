@@ -47,7 +47,7 @@ class JaxArrayContainer(DataContainer[jax.Array, jax.Array]):
     ) -> tuple[jax.Array, list[int]]:
         batch: jax.Array = jnp.concatenate(batches, axis=batch_dim)
         indices: list[int] = list(
-            itertools.accumulate(subbatch.shape[0] for subbatch in batches)
+            itertools.accumulate(subbatch.shape[batch_dim] for subbatch in batches)
         )
         indices = [0] + indices
         return batch, indices

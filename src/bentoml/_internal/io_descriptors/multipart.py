@@ -264,24 +264,17 @@ class Multipart(
             ) from None
 
         form_values = await populate_multipart_requests(request)
-
-        res = {}
-        repopulate = False
-        for field, descriptor in self._inputs.items():
-            if field not in form_values:
-                repopulate = True
-                break
-            res[field] = await descriptor.from_http_request(form_values[field])
-
-        if repopulate:
-            # break happened;
-            to_populate = zip(self._inputs.values(), form_values.values())
-            reqs = await asyncio.gather(
-                *tuple(io_.from_http_request(req) for io_, req in to_populate)
+        missing = [field for field in self._inputs if field not in form_values]
+        if missing:
+            raise InvalidArgument(
+                f"{self.__class__.__name__} is missing required field(s) in the multipart request: {', '.join(missing)}. "
+                f"Expected fields: {', '.join(self._inputs)}"
             )
-            res = dict(zip(self._inputs, reqs))
 
-        return res
+        return {
+            field: await descriptor.from_http_request(form_values[field])
+            for field, descriptor in self._inputs.items()
+        }
 
     async def to_http_response(
         self, obj: dict[str, t.Any], ctx: Context | None = None

@@ -71,6 +71,19 @@ def test_tensorflow_container(batch_axis: int):
     )
 
 
+@pytest.mark.parametrize("batch_axis", [0, 1])
+def test_tensorflow_split_payload_batch_sizes(batch_axis: int):
+    if not tf.executing_eagerly():
+        pytest.skip("Requires eager execution")
+
+    from bentoml._internal.frameworks.tensorflow import TensorflowTensorContainer
+
+    payloads = TensorflowTensorContainer.batch_to_payloads(
+        tf.ones((4, 4)), [0, 1, 4], batch_dim=batch_axis
+    )
+    assert [payload.batch_size for payload in payloads] == [1, 3]
+
+
 @requires_disable_eager_execution
 def test_register_container():
     assert not tf.executing_eagerly()

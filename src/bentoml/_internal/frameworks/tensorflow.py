@@ -395,7 +395,7 @@ class TensorflowTensorContainer(
     ) -> t.List[Payload]:
         batches = cls.batch_to_batches(batch, indices, batch_dim)
 
-        payloads = [cls.to_payload(subbatch) for subbatch in batches]
+        payloads = [cls.to_payload(subbatch, batch_dim) for subbatch in batches]
         return payloads
 
     @classmethod

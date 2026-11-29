@@ -4,6 +4,7 @@ import io
 from typing import TYPE_CHECKING
 
 import pytest
+from starlette.requests import Request
 
 from bentoml._internal.utils.lazy_loader import LazyLoader
 from bentoml.exceptions import InvalidArgument
@@ -100,6 +101,58 @@ async def test_multipart_from_to_proto(img_file: str):
     )
     assert isinstance(message, pb.Multipart)
     assert message.fields["arg1"].json.struct_value.fields["asd"].string_value == "asd"
+
+
+def _multipart_request(fields: list[tuple[str, str]]) -> Request:
+    boundary = "bentoml-test-boundary"
+    body = (
+        b"".join(
+            b"--"
+            + boundary.encode()
+            + b"\r\n"
+            + b'Content-Disposition: form-data; name="'
+            + name.encode()
+            + b'"\r\n\r\n'
+            + value.encode()
+            + b"\r\n"
+            for name, value in fields
+        )
+        + b"--"
+        + boundary.encode()
+        + b"--\r\n"
+    )
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/predict",
+            "headers": [
+                (
+                    b"content-type",
+                    b"multipart/form-data; boundary=" + boundary.encode(),
+                )
+            ],
+            "query_string": b"",
+            "client": ("127.0.0.1", 1234),
+            "server": ("127.0.0.1", 80),
+            "scheme": "http",
+        },
+        receive,
+    )
+
+
+@pytest.mark.asyncio
+async def test_multipart_from_http_request_rejects_missing_field():
+    descriptor = Multipart(arg1=Text(), arg2=Text())
+    # A client typo sends `extra` instead of the required `arg1`. The values
+    # must not be paired with descriptors by position when a field is absent.
+    request = _multipart_request([("arg2", "two"), ("extra", "three")])
+    with pytest.raises(InvalidArgument, match="missing"):
+        await descriptor.from_http_request(request)
 
 
 @pytest.mark.asyncio

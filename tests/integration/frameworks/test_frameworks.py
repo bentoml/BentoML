@@ -241,6 +241,21 @@ def test_runnable(
         runner.destroy()
 
 
+@pytest.mark.parametrize("batch_dim", [1, -1])
+def test_jax_batch_indices(batch_dim: int):
+    jnp = pytest.importorskip("jax.numpy")
+    from bentoml._internal.frameworks.common.jax import JaxArrayContainer
+
+    left = jnp.array([[1], [2]])
+    right = jnp.array([[3, 4, 5], [6, 7, 8]])
+    batch, indices = JaxArrayContainer.batches_to_batch([left, right], batch_dim)
+    assert indices == [0, 1, 4]
+
+    first, second = JaxArrayContainer.batch_to_batches(batch, indices, batch_dim)
+    assert jnp.array_equal(first, left)
+    assert jnp.array_equal(second, right)
+
+
 def test_runner_batching(
     framework: types.ModuleType,
     test_model: FrameworkTestModel,

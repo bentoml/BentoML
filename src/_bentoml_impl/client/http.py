@@ -52,6 +52,11 @@ logger = logging.getLogger("bentoml.io")
 MAX_RETRIES = 3
 
 
+def _task_submit_url(url: httpx.URL) -> httpx.URL:
+    path, separator, query = url.raw_path.partition(b"?")
+    return url.copy_with(raw_path=path + b"/submit" + separator + query)
+
+
 @attr.define(slots=False)
 class HTTPClient(AbstractClient, t.Generic[C]):
     client_cls: t.ClassVar[type[C]]  # type: ignore
@@ -492,7 +497,7 @@ class SyncHTTPClient(HTTPClient[httpx.Client]):
     ) -> Task:
         try:
             req = self._build_request(__endpoint, args, kwargs, {})
-            req.url = req.url.copy_with(path=f"{__endpoint.route}/submit")
+            req.url = _task_submit_url(req.url)
             resp = self.client.send(req)
             if resp.is_error:
                 resp.read()
@@ -712,7 +717,7 @@ class AsyncHTTPClient(HTTPClient[httpx.AsyncClient]):
     ) -> AsyncTask:
         try:
             req = self._build_request(__endpoint, args, kwargs, {})
-            req.url = req.url.copy_with(path=f"{__endpoint.route}/submit")
+            req.url = _task_submit_url(req.url)
             resp = await self.client.send(req)
             if resp.is_error:
                 resp.read()

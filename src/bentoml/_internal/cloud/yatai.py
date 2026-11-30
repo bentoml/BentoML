@@ -428,6 +428,7 @@ class YataiClient:
                     f'[bold blue]Bento "{tag}" exists in local model store'
                 )
                 return bento
+            tag = bento.tag
             bento_store.delete(tag)
         except NotFound:
             pass

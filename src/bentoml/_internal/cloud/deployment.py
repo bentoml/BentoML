@@ -380,6 +380,7 @@ def ensure_bento(
     bento_tag = Tag.from_taglike(bento)
     try:
         bento_obj = _bento_store.get(bento_tag)
+        bento_tag = bento_obj.tag
     except NotFound:
         bento_obj = None
 

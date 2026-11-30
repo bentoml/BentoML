@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 import pydantic
+import pytest
 from fastapi import FastAPI
+from PIL import Image
 from starlette.testclient import TestClient
 
 import bentoml
@@ -59,6 +62,53 @@ def test_simple_service():
 
         assert resp.status_code == 200
         assert resp.text == "world"
+
+
+@bentoml.service(metrics={"enabled": False})
+class ImageInput:
+    @bentoml.api
+    def inspect(self, image: Image.Image) -> str:
+        return f"{image.format}:{image.size}:{image.convert('RGB').getpixel((0, 0))}"
+
+
+@pytest.mark.parametrize(
+    ("image_format", "content_type"),
+    [
+        ("ICO", "image/x-icon"),
+        ("PPM", "image/x-portable-anymap"),
+        ("PCX", "image/x-pcx"),
+        ("PNG", "image/png"),
+        ("JPEG", "image/jpeg"),
+        ("PPM", "image/ppm"),
+        ("PNG", "application/octet-stream"),
+    ],
+)
+def test_image_upload_mime_format_alias(image_format: str, content_type: str):
+    buffer = io.BytesIO()
+    Image.new("RGB", (32, 32)).save(buffer, format=image_format)
+
+    with TestClient(app=ImageInput.to_asgi()) as client:
+        resp = client.post(
+            "/inspect", files={"image": ("image", buffer.getvalue(), content_type)}
+        )
+
+    assert resp.status_code == 200
+    assert resp.text == f"{image_format}:(32, 32):(0, 0, 0)"
+
+
+@pytest.mark.parametrize(
+    "content_type", ["image/jpeg", "image/x-icon", "image/x-portable-anymap"]
+)
+def test_image_upload_rejects_mismatched_format(content_type: str):
+    buffer = io.BytesIO()
+    Image.new("RGB", (32, 32)).save(buffer, format="PNG")
+
+    with TestClient(app=ImageInput.to_asgi()) as client:
+        resp = client.post(
+            "/inspect", files={"image": ("image", buffer.getvalue(), content_type)}
+        )
+
+    assert resp.is_error
 
 
 def test_composed_service():

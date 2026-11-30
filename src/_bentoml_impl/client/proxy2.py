@@ -298,11 +298,11 @@ class AsyncClient(AbstractClient):
     async def is_ready(self, timeout: int | None = None) -> bool:
         client = await self._session_manager.get_session()
         try:
-            resp = await client.get(
+            async with client.get(
                 self._readyz_endpoint,
                 timeout=aiohttp.ClientTimeout(timeout) if timeout else None,
-            )
-            return resp.status == 200
+            ) as resp:
+                return resp.status == 200
         except aiohttp.ServerTimeoutError:
             logger.warning("Timed out waiting for runner to be ready")
             return False

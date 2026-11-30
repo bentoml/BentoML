@@ -31,6 +31,7 @@ from .base import AbstractClient
 from .base import ClientEndpoint
 from .base import ClientFileManager
 from .base import map_exception
+from .base import stream_text_decoder
 from .task import AsyncTask
 from .task import Task
 
@@ -583,9 +584,17 @@ class SyncHTTPClient(HTTPClient[httpx.Client]):
     def _parse_stream_response(
         self, endpoint: ClientEndpoint, resp: httpx.Response
     ) -> t.Generator[t.Any, None, None]:
+        decoder = stream_text_decoder(endpoint)
         try:
             for data in resp.iter_bytes():
-                yield self._deserialize_output(Payload((data,), resp.headers), endpoint)
+                if decoder is None:
+                    yield self._deserialize_output(
+                        Payload((data,), resp.headers), endpoint
+                    )
+                elif text := decoder.decode(data):
+                    yield text
+            if decoder is not None and (text := decoder.decode(b"", final=True)):
+                yield text
         finally:
             resp.close()
 
@@ -807,9 +816,17 @@ class AsyncHTTPClient(HTTPClient[httpx.AsyncClient]):
     async def _parse_stream_response(
         self, endpoint: ClientEndpoint, resp: httpx.Response
     ) -> t.AsyncGenerator[t.Any, None]:
+        decoder = stream_text_decoder(endpoint)
         try:
             async for data in resp.aiter_bytes():
-                yield self._deserialize_output(Payload((data,), resp.headers), endpoint)
+                if decoder is None:
+                    yield self._deserialize_output(
+                        Payload((data,), resp.headers), endpoint
+                    )
+                elif text := decoder.decode(data):
+                    yield text
+            if decoder is not None and (text := decoder.decode(b"", final=True)):
+                yield text
         finally:
             await resp.aclose()
 

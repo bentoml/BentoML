@@ -12,6 +12,7 @@ import typing as t
 from abc import abstractmethod
 from functools import cached_property
 from http import HTTPStatus
+from urllib.parse import unquote
 from urllib.parse import urljoin
 from urllib.parse import urlparse
 
@@ -20,6 +21,7 @@ import httpx
 
 from _bentoml_sdk import IODescriptor
 from bentoml import __version__
+from bentoml._internal.utils.uri import join_paths
 from bentoml._internal.utils.uri import uri_to_path
 from bentoml.exceptions import BentoMLException
 from bentoml.exceptions import NotFound
@@ -139,10 +141,19 @@ class HTTPClient(AbstractClient, t.Generic[C]):
         self._readyz_endpoint = "/readyz"
 
         if service is not None:
+            service_prefix = join_paths(service.path_prefix).rstrip("/")
+            base_url = urlparse(url)
+            base_includes_prefix = (
+                bool(service_prefix)
+                and base_url.scheme not in {"file", "tcp"}
+                and unquote(base_url.path).rstrip("/").endswith(service_prefix)
+            )
+            # HTTPX appends request paths to the base URL's path.
+            route_prefix = "" if base_includes_prefix else service_prefix
             for name, method in service.apis.items():
                 routes[name] = ClientEndpoint(
                     name=name,
-                    route=method.route,
+                    route=join_paths(route_prefix, method.route),
                     input=method.input_spec.model_json_schema(),
                     output=method.output_spec.model_json_schema(),
                     doc=method.doc,
@@ -166,6 +177,12 @@ class HTTPClient(AbstractClient, t.Generic[C]):
             self._readyz_endpoint = service.config.get("endpoints", {}).get(
                 "readyz", self._readyz_endpoint
             )
+            if base_includes_prefix and self._readyz_endpoint.startswith(
+                f"{service_prefix}/"
+            ):
+                self._readyz_endpoint = self._readyz_endpoint.removeprefix(
+                    service_prefix
+                )
         self.__attrs_init__(  # type: ignore
             url=url,
             endpoints=routes,

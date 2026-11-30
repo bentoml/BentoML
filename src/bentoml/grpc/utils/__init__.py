@@ -14,8 +14,6 @@ from ._import_hook import import_generated_stubs
 from ._import_hook import import_grpc
 
 if TYPE_CHECKING:
-    from enum import Enum
-
     import grpc
 
     from ..._internal.io_descriptors import IODescriptor
@@ -67,7 +65,7 @@ def validate_proto_fields(
 
 
 @lru_cache(maxsize=1)
-def http_status_to_grpc_status_map() -> dict[Enum, grpc.StatusCode]:
+def http_status_to_grpc_status_map() -> dict[int, grpc.StatusCode]:
     # Maps HTTP status code to grpc.StatusCode
     from http import HTTPStatus
 
@@ -87,7 +85,7 @@ def http_status_to_grpc_status_map() -> dict[Enum, grpc.StatusCode]:
 
 
 @lru_cache(maxsize=1)
-def grpc_status_to_http_status_map() -> dict[grpc.StatusCode, Enum]:
+def grpc_status_to_http_status_map() -> dict[grpc.StatusCode, int]:
     return {v: k for k, v in http_status_to_grpc_status_map().items()}
 
 
@@ -106,7 +104,7 @@ def to_http_status(status_code: grpc.StatusCode) -> int:
         status_code, HTTPStatus.INTERNAL_SERVER_ERROR
     )
 
-    return status.value
+    return int(status)
 
 
 @dataclass

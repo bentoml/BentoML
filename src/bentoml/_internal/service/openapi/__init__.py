@@ -132,7 +132,7 @@ def generate_spec(svc: Service, *, openapi_version: str = "3.0.2"):
                         "responses": {
                             HTTPStatus.OK.value: api.output.openapi_responses(),
                             **{
-                                ex.error_code.value: Response(
+                                int(ex.error_code): Response(
                                     description=filled.description,
                                     content={
                                         "application/json": MediaType(

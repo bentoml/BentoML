@@ -101,7 +101,7 @@ task_status_response = {
 
 task_status_schema = Schema(**TaskStatusResponse.model_json_schema())
 error_responses = {
-    ex.error_code.value: Response(
+    int(ex.error_code): Response(
         description=field.description,
         content={
             "application/json": MediaType(

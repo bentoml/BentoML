@@ -726,7 +726,7 @@ class ServiceAppFactory(BaseAppFactory):
             resp = JSONResponse(data, status_code=400)
         except BentoMLException as exc:
             log_exception(request)
-            status = exc.error_code.value
+            status = int(exc.error_code)
             if status in (401, 403):
                 detail = {
                     "error": "Authorization error",

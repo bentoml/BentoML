@@ -33,6 +33,7 @@ from ..serde import Payload
 from .base import AbstractClient
 from .base import ClientEndpoint
 from .base import ClientFileManager
+from .base import map_response_error
 from .task import AsyncTask
 from .task import ResultStatus
 from .task import Task
@@ -53,9 +54,7 @@ logger = logging.getLogger("bentoml.io")
 
 
 async def map_exception(resp: aiohttp.ClientResponse) -> BentoMLException:
-    status = HTTPStatus(resp.status)
-    exc = BentoMLException.error_mapping.get(status, BentoMLException)
-    return exc(await resp.text(), error_code=status)
+    return map_response_error(resp.status, await resp.text())
 
 
 class SessionManager:

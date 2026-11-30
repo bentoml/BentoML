@@ -19,10 +19,18 @@ from bentoml.exceptions import BentoMLException
 T = t.TypeVar("T")
 
 
-def map_exception(resp: httpx.Response) -> BentoMLException:
-    status = HTTPStatus(resp.status_code)
+def map_response_error(status_code: int, message: str) -> BentoMLException:
+    status: int
+    try:
+        status = HTTPStatus(status_code)
+    except ValueError:
+        status = status_code
     exc = BentoMLException.error_mapping.get(status, BentoMLException)
-    return exc(resp.text, error_code=status)
+    return exc(message, error_code=status)
+
+
+def map_exception(resp: httpx.Response) -> BentoMLException:
+    return map_response_error(resp.status_code, resp.text)
 
 
 @attrs.define(slots=True)

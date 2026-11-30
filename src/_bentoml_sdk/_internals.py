@@ -18,7 +18,12 @@ def make_fastapi_class_views(cls: type[Any], app: FastAPI) -> None:
 
     from .service import get_current_service
 
-    class_methods = [meth for meth in vars(cls).values() if callable(meth)]
+    class_methods = [
+        member
+        for base in cls.__mro__
+        for member in vars(base).values()
+        if callable(member) and not isinstance(member, (staticmethod, classmethod))
+    ]
     api_routes = [
         route
         for route in app.routes

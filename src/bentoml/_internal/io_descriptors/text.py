@@ -79,9 +79,11 @@ class Text(IODescriptor[str], descriptor_id="bentoml.io.Text", proto_fields=("te
                   data = 'Not for nothing did Orin say that people outdoors.'
               ).text
 
-    .. note::
-
-        :obj:`Text` is not designed to take any ``args`` or ``kwargs`` during initialization.
+    Args:
+        content_type: MIME type used in OpenAPI documentation and HTTP responses.
+            Defaults to ``text/plain``; the other declared option is
+            ``text/event-stream``. Selecting it does not add SSE framing;
+            supply any required event framing in the content.
 
     Returns:
         :obj:`Text`: IO Descriptor that represents strings type.

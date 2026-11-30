@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pydantic
+import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
@@ -132,3 +133,47 @@ def test_service_with_path_prefix():
 
         assert resp.status_code == 200
         assert resp.text == "pong"
+
+
+@pytest.mark.parametrize(
+    ("path_prefix", "base_path"),
+    [
+        ("", ""),
+        ("/", ""),
+        ("/api", "/api"),
+        ("api", "/api"),
+        ("/api/", "/api"),
+        ("//api//", "/api"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("mount_path", "documented_path"),
+    [("/fastapi", "/fastapi/greet"), ("/", "/greet")],
+)
+def test_mounted_openapi_with_path_prefix(
+    path_prefix: str, base_path: str, mount_path: str, documented_path: str
+):
+    mounted_app = FastAPI()
+
+    @mounted_app.get("/greet")
+    def greet():
+        return {"message": "hello world"}
+
+    @bentoml.service(path_prefix=path_prefix, metrics={"enabled": False})
+    @bentoml.asgi_app(mounted_app, path=mount_path)
+    class MountedService:
+        @bentoml.api
+        def ping(self) -> str:
+            return "pong"
+
+    with TestClient(app=MountedService.to_asgi(True)) as client:
+        response = client.get(f"{base_path}/docs.json")
+        assert response.status_code == 200
+        spec = response.json()
+        assert spec["servers"] == [{"url": "."}]
+        assert documented_path in spec["paths"]
+        assert "/ping" in spec["paths"]
+        assert client.get(f"{base_path}{documented_path}").json() == {
+            "message": "hello world"
+        }
+        assert client.post(f"{base_path}/ping").text == "pong"

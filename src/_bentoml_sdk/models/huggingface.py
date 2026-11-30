@@ -82,18 +82,20 @@ class HuggingFaceModel(Model[str]):
         return snapshot_path
 
     def to_info(self, alias: str | None = None) -> BentoModelInfo:
-        model_id = self.model_id.lower()
         metadata = {
-            "model_id": model_id,
+            "model_id": self.model_id,
             "revision": self.commit_hash,
             "endpoint": self.endpoint or DEFAULT_HF_ENDPOINT,
             "include": self.include,
             "exclude": self.exclude,
         }
+        # The Hub cache uses the original model ID, while Bento tags stay lowercase.
+        tag_model_id = self.model_id.lower()
+        tag_metadata = {**metadata, "model_id": tag_model_id}
         content_hash = hashlib.md5(
-            json.dumps(metadata, sort_keys=True, separators=(",", ":")).encode()
+            json.dumps(tag_metadata, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
-        tag = Tag(model_id.replace("/", "--"), content_hash)
+        tag = Tag(tag_model_id.replace("/", "--"), content_hash)
         return BentoModelInfo(
             tag, alias=alias, registry="huggingface", metadata=metadata
         )
@@ -110,8 +112,8 @@ class HuggingFaceModel(Model[str]):
             include=info.metadata.get("include"),
             exclude=info.metadata.get("exclude"),
         )
-        # the commit hash is frozen in the model info, update the cache directly
-        model.__dict__.update(commit_hash=info.metadata["revision"])
+        # attrs stores the cached property in a slot on the model.
+        object.__setattr__(model, "commit_hash", model.revision)
         return model
 
     def _get_model_size(self, revision: str) -> int:

@@ -648,8 +648,9 @@ class SyncClient(AbstractClient):
     def _cancel_task(self, __endpoint: ClientEndpoint, /, task_id: str) -> None:
         return self.run_async(self._async_client._cancel_task, __endpoint, task_id)
 
-    def _retry_task(self, __endpoint: ClientEndpoint, /, task_id: str) -> t.Any:
-        return self.run_async(self._async_client._retry_task, __endpoint, task_id)
+    def _retry_task(self, __endpoint: ClientEndpoint, /, task_id: str) -> Task:
+        async_task = self.run_async(self._async_client._retry_task, __endpoint, task_id)
+        return Task(async_task.id, __endpoint, self)
 
     def _get_task_result(self, __endpoint: ClientEndpoint, /, task_id: str) -> t.Any:
         return self.run_async(self._async_client._get_task_result, __endpoint, task_id)
@@ -736,14 +737,14 @@ class RemoteProxy(AbstractClient, t.Generic[T]):
     def as_service(self) -> T:
         return t.cast(T, self)
 
-    def call(self, __name: str, /, *args: t.Any, **kwargs: t.Any) -> t.Any:
+    def _client_for_api(self, name: str) -> AsyncClient | SyncClient:
         if self._inner is None:
             raise BentoMLException(
                 "The proxy is not callable when the service is not provided. Please use `.to_async` or `.to_sync` property."
             )
-        original_func = getattr(self._inner, __name)
+        original_func = getattr(self._inner, name)
         if not hasattr(original_func, "func"):
-            raise BentoMLException(f"calling non-api method {__name} is not allowed")
+            raise BentoMLException(f"calling non-api method {name} is not allowed")
         original_func = original_func.func
         while isinstance(original_func, functools.partial):
             original_func = original_func.func
@@ -755,31 +756,30 @@ class RemoteProxy(AbstractClient, t.Generic[T]):
             )
             or inspect.isasyncgenfunction(original_func)
         )
-        if is_async_func:
-            return self._async.call(__name, *args, **kwargs)
-        else:
-            return self._sync.call(__name, *args, **kwargs)
+        return self._async if is_async_func else self._sync
+
+    def call(self, __name: str, /, *args: t.Any, **kwargs: t.Any) -> t.Any:
+        return self._client_for_api(__name).call(__name, *args, **kwargs)
+
+    def _get_task_status(self, __endpoint: ClientEndpoint, /, task_id: str) -> t.Any:
+        return self._client_for_api(__endpoint.name)._get_task_status(
+            __endpoint, task_id
+        )
+
+    def _get_task_result(self, __endpoint: ClientEndpoint, /, task_id: str) -> t.Any:
+        return self._client_for_api(__endpoint.name)._get_task_result(
+            __endpoint, task_id
+        )
+
+    def _cancel_task(self, __endpoint: ClientEndpoint, /, task_id: str) -> t.Any:
+        return self._client_for_api(__endpoint.name)._cancel_task(__endpoint, task_id)
+
+    def _retry_task(self, __endpoint: ClientEndpoint, /, task_id: str) -> t.Any:
+        return self._client_for_api(__endpoint.name)._retry_task(__endpoint, task_id)
 
     def _submit(
         self, __endpoint: ClientEndpoint, /, *args: t.Any, **kwargs: t.Any
     ) -> t.Any:
-        original_func = getattr(self._inner, __endpoint.name)
-        if not hasattr(original_func, "func"):
-            raise BentoMLException(
-                f"calling non-api method {__endpoint.name} is not allowed"
-            )
-        original_func = original_func.func
-        while isinstance(original_func, functools.partial):
-            original_func = original_func.func
-        is_async_func = (
-            asyncio.iscoroutinefunction(original_func)
-            or (
-                callable(original_func)
-                and asyncio.iscoroutinefunction(original_func.__call__)  # type: ignore
-            )
-            or inspect.isasyncgenfunction(original_func)
+        return self._client_for_api(__endpoint.name)._submit(
+            __endpoint, *args, **kwargs
         )
-        if is_async_func:
-            return self._async._submit(__endpoint, *args, **kwargs)
-        else:
-            return self._sync._submit(__endpoint, *args, **kwargs)

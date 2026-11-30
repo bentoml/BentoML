@@ -60,6 +60,27 @@ class DummyStore(Store[DummyItem]):
     _item_type = DummyItem
 
 
+@pytest.mark.parametrize("version", [None, "latest"])
+@pytest.mark.parametrize("latest_state", ["valid", "missing", "stale"])
+def test_get_preserves_latest_tag(tmp_path: Path, version, latest_state):
+    store = DummyStore(tmp_path)
+    DummyItem.store = store
+    DummyItem.create("test:v1", creation_time=datetime(2026, 1, 1))
+    latest_file = tmp_path / "test" / "latest"
+    if latest_state == "missing":
+        latest_file.unlink()
+    elif latest_state == "stale":
+        latest_file.write_text("missing")
+
+    query = Tag("test", version)
+    queries = {query}
+    assert store.get(query).tag == Tag("test", "v1")
+    DummyItem.create("test:v2", creation_time=datetime(2026, 1, 2))
+    assert store.get(query).tag == Tag("test", "v2")
+    assert query == Tag("test", version)
+    assert query in queries
+
+
 def test_store(tmpdir: "Path"):
     store = DummyStore(tmpdir)
 

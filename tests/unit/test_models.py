@@ -34,6 +34,23 @@ TEST_MODEL_CONTEXT = ModelContext(
 )
 
 
+@pytest.mark.parametrize("operation", ["get", "delete"])
+def test_models_preserve_latest_tag(tmp_path: "Path", operation):
+    store = ModelStore(tmp_path)
+    query = bentoml.Tag("testmodel", "latest")
+    for version in ["v1", "v2"]:
+        with bentoml.models.create(f"testmodel:{version}", _model_store=store):
+            pass
+        if operation == "get":
+            assert bentoml.models.get(query, _model_store=store).tag == bentoml.Tag(
+                "testmodel", version
+            )
+        else:
+            bentoml.models.delete(query, _model_store=store)
+            assert bentoml.models.list(_model_store=store) == []
+        assert query == bentoml.Tag("testmodel", "latest")
+
+
 def test_models(tmpdir: "Path"):
     os.makedirs(os.path.join(tmpdir, "models"))
     store = ModelStore(os.path.join(tmpdir, "models"))

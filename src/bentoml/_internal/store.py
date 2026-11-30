@@ -5,6 +5,7 @@ import shutil
 import typing as t
 from abc import abstractmethod
 from contextlib import contextmanager
+from copy import copy
 from pathlib import Path
 
 from ..exceptions import BentoMLException
@@ -124,7 +125,7 @@ class Store(t.Generic[Item]):
         store.get("my_bento:v1.0.0")
         store.get(Tag("my_bento", "latest"))
         """
-        _tag = Tag.from_taglike(tag)
+        _tag = copy(Tag.from_taglike(tag))
         if _tag.version is None or _tag.version == "latest":
             try:
                 _tag.version = (self._path / _tag.latest_path()).read_text().strip()
@@ -181,7 +182,7 @@ class Store(t.Generic[Item]):
                 f.write(_tag.version)
 
     def delete(self, tag: str | Tag) -> None:
-        _tag = Tag.from_taglike(tag)
+        _tag = copy(Tag.from_taglike(tag))
 
         if _tag.version == "latest":
             try:

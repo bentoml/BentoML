@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import abc
+import codecs
 import functools
 import io
 import mimetypes
@@ -36,6 +37,15 @@ class ClientEndpoint:
     output_spec: type[IODescriptor] | None = None
     stream_output: bool = False
     is_task: bool = False
+
+
+def stream_text_decoder(endpoint: ClientEndpoint) -> codecs.IncrementalDecoder | None:
+    if (
+        endpoint.output.get("type") == "string"
+        and endpoint.output.get("format") != "binary"
+    ):
+        return codecs.getincrementaldecoder("utf-8")()
+    return None
 
 
 class AbstractClient(abc.ABC):

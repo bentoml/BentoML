@@ -33,6 +33,7 @@ from ..serde import Payload
 from .base import AbstractClient
 from .base import ClientEndpoint
 from .base import ClientFileManager
+from .base import stream_text_decoder
 from .task import AsyncTask
 from .task import ResultStatus
 from .task import Task
@@ -539,8 +540,14 @@ class AsyncClient(AbstractClient):
     async def _parse_stream_response(
         self, endpoint: ClientEndpoint, resp: aiohttp.ClientResponse
     ) -> t.AsyncGenerator[t.Any, None]:
+        decoder = stream_text_decoder(endpoint)
         async for data in resp.content.iter_chunked(1024 * 8):
-            yield self._deserialize_output(Payload((data,), resp.headers), endpoint)
+            if decoder is None:
+                yield self._deserialize_output(Payload((data,), resp.headers), endpoint)
+            elif text := decoder.decode(data):
+                yield text
+        if decoder is not None and (text := decoder.decode(b"", final=True)):
+            yield text
 
     async def _parse_file_response(
         self, endpoint: ClientEndpoint, resp: aiohttp.ClientResponse

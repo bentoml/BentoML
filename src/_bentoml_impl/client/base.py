@@ -13,6 +13,7 @@ import httpx
 
 from _bentoml_sdk import IODescriptor
 from _bentoml_sdk.typing_utils import is_image_type
+from _bentoml_sdk.validators import PILImageEncoder
 from bentoml._internal.utils.uri import is_http_url
 from bentoml.exceptions import BentoMLException
 
@@ -104,15 +105,16 @@ class AbstractClient(abc.ABC):
 
 class ClientFileManager:
     def __init__(self) -> None:
-        self._opened_files: list[io.BufferedReader] = []
+        self._opened_files: list[t.IO[bytes]] = []
 
     def get_file(self, value: t.Any) -> str | tuple[str, t.IO[bytes], str | None]:
         if isinstance(value, str) and not is_http_url(value):
             value = pathlib.Path(value)
         if is_image_type(type(value)):
-            fp = getattr(value, "_fp", value.fp)
-            fname = getattr(fp, "name", None)
-            fmt = value.format.lower()
+            fp = io.BytesIO(PILImageEncoder().encode(value))
+            self._opened_files.append(fp)
+            fname = getattr(value, "filename", None)
+            fmt = (value.format or "PNG").lower()
             return (
                 pathlib.Path(fname).name if fname else f"upload-image.{fmt}",
                 fp,

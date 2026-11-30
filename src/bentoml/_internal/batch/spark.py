@@ -78,14 +78,13 @@ def _get_process(
         with reserve_free_port() as port:
             pass
 
-        server = serve(bento_tag, port=port)
-        Client.wait_until_server_ready("localhost", port, 30)
-        client = HTTPClient(svc, server.url)
-
-        for batch in iterator:
-            func_input = inference_api.input.from_arrow(batch)
-            func_output = client.call(api_name, func_input)
-            yield inference_api.output.to_arrow(func_output)
+        with serve(bento_tag, port=port) as server:
+            Client.wait_until_server_ready("localhost", port, 30)
+            with HTTPClient(svc, server.url) as client:
+                for batch in iterator:
+                    func_input = inference_api.input.from_arrow(batch)
+                    func_output = client.call(api_name, func_input)
+                    yield inference_api.output.to_arrow(func_output)
 
     return process
 

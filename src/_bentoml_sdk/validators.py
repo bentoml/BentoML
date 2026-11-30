@@ -66,7 +66,12 @@ class PILImageEncoder:
         if isinstance(obj, UploadFile):
             formats = None
             if obj.headers.get("Content-Type", "").startswith("image/"):
-                formats = [obj.headers["Content-Type"][6:].upper()]
+                PILImage.init()
+                formats = [
+                    image_format
+                    for image_format, mime_type in PILImage.MIME.items()
+                    if mime_type == obj.headers["Content-Type"]
+                ] or [obj.headers["Content-Type"][6:].upper()]
             return PILImage.open(obj.file, formats=formats)
         if is_file_like(obj):
             return PILImage.open(obj)

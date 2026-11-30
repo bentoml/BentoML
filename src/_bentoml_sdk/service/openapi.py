@@ -41,7 +41,7 @@ def generate_spec(svc: Service[t.Any], *, openapi_version: str = "3.0.2"):
 
     for app, path, _ in svc.mount_apps:
         if svc.path_prefix:
-            path = path[len(svc.path_prefix) :]
+            path = path[len(join_paths(svc.path_prefix).rstrip("/")) :]
         if LazyType["fastapi.FastAPI"]("fastapi.FastAPI").isinstance(app):
             from fastapi.openapi.utils import get_openapi
 

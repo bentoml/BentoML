@@ -490,9 +490,13 @@ class ServiceAppFactory(BaseAppFactory):
             await self.create_instance(app)
             stack.push_async_callback(self.destroy_instance, app)
 
-            for mount_app, *_ in self.service.mount_apps:
+            for route in app.routes:
+                if not isinstance(route, PassiveMount):
+                    continue
+                mount_app = route.app
                 if isinstance(mount_app, Starlette):
-                    await stack.enter_async_context(
+                    stack.callback(setattr, route, "lifespan_state", None)
+                    route.lifespan_state = await stack.enter_async_context(
                         mount_app.router.lifespan_context(mount_app)
                     )
                 elif LazyType("quart.Quart").isinstance(mount_app):

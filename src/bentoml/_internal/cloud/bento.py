@@ -462,6 +462,7 @@ class BentoAPI:
                 if with_models:
                     self._pull_bento_models(bento)
                 return bento
+            tag = bento.tag
             bento_store.delete(tag)
         except NotFound:
             pass

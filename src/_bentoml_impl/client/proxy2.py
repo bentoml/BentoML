@@ -24,6 +24,7 @@ from multidict import CIMultiDict
 from _bentoml_sdk.service.config import ServiceConfig
 from bentoml import __version__
 from bentoml._internal.io_descriptors.base import IODescriptor
+from bentoml._internal.utils.uri import join_paths
 from bentoml._internal.utils.uri import uri_to_path
 from bentoml.exceptions import BentoMLException
 from bentoml.exceptions import NotFound
@@ -185,7 +186,7 @@ class AsyncClient(AbstractClient):
             for name, method in service.apis.items():
                 routes[name] = ClientEndpoint(
                     name=name,
-                    route=method.route,
+                    route=join_paths(service.path_prefix, method.route),
                     input=method.input_spec.model_json_schema(),
                     output=method.output_spec.model_json_schema(),
                     doc=method.doc,

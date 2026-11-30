@@ -144,7 +144,6 @@ class AsyncClient(AbstractClient):
     server_ready_timeout: float | None = None
     service: Service[t.Any] | None = None
 
-    _file_manager: ClientFileManager = attr.field(init=False, factory=ClientFileManager)
     _temp_dir: tempfile.TemporaryDirectory[str] = attr.field(init=False)
     _setup_done: bool = attr.field(init=False, default=False)
 
@@ -240,7 +239,6 @@ class AsyncClient(AbstractClient):
 
     async def close(self) -> None:
         await self._session_manager.close()
-        self._file_manager.close()
         self._temp_dir.cleanup()
 
     def call(self, __name: str, /, *args: t.Any, **kwargs: t.Any) -> t.Any:
@@ -317,10 +315,11 @@ class AsyncClient(AbstractClient):
     async def _submit(
         self, __endpoint: ClientEndpoint, /, *args: t.Any, **kwargs: t.Any
     ) -> AsyncTask:
+        file_manager = ClientFileManager()
         client = await self._session_manager.get_session()
         try:
             headers = CIMultiDict[str]()
-            body = self._build_payload(__endpoint, args, kwargs, headers)
+            body = self._build_payload(__endpoint, args, kwargs, headers, file_manager)
             url = f"{__endpoint.route}/submit"
             async with client.post(url, data=body, headers=headers) as resp:
                 if not resp.ok:
@@ -331,7 +330,7 @@ class AsyncClient(AbstractClient):
             data = await resp.json()
             return AsyncTask(data["task_id"], __endpoint, self)
         finally:
-            self._file_manager.close()
+            file_manager.close()
 
     async def _get_stream(
         self, endpoint: ClientEndpoint, args: t.Any, kwargs: t.Any
@@ -349,10 +348,11 @@ class AsyncClient(AbstractClient):
         *,
         headers: t.Mapping[str, str] | None = None,
     ) -> t.Any:
+        file_manager = ClientFileManager()
         client = await self._session_manager.get_session()
         try:
             headers = CIMultiDict({"Content-Type": self.media_type, **(headers or {})})
-            body = self._build_payload(endpoint, args, kwargs, headers)
+            body = self._build_payload(endpoint, args, kwargs, headers, file_manager)
             resp = await client.post(endpoint.route, data=body, headers=headers)
             if not resp.ok:
                 raise await map_exception(resp)
@@ -364,7 +364,7 @@ class AsyncClient(AbstractClient):
             else:
                 return await self._parse_response(endpoint, resp)
         finally:
-            self._file_manager.close()
+            file_manager.close()
 
     # ==========================
     # Request builders
@@ -376,6 +376,7 @@ class AsyncClient(AbstractClient):
         args: t.Sequence[t.Any],
         kwargs: dict[str, t.Any],
         headers: dict[str, str],
+        file_manager: ClientFileManager,
     ) -> t.Any:
         from opentelemetry import propagate
 
@@ -389,7 +390,7 @@ class AsyncClient(AbstractClient):
                 and model.multipart_fields
                 and self.media_type == "application/json"
             ):
-                return self._build_multipart(endpoint, model, headers)
+                return self._build_multipart(endpoint, model, headers, file_manager)
             elif isinstance(rendered := model.model_dump(), (str, bytes)):
                 headers.update({"content-type": model.mime_type()})
                 return rendered
@@ -414,7 +415,7 @@ class AsyncClient(AbstractClient):
                 args = ()
                 passthrough = True
             elif endpoint.input.get("type") == "file":
-                file = self._file_manager.get_file(value)
+                file = file_manager.get_file(value)
                 if isinstance(file, str):
                     content = file
                 else:
@@ -456,7 +457,7 @@ class AsyncClient(AbstractClient):
             for schema in endpoint.input["properties"].values()
         )
         if has_file:
-            return self._build_multipart(endpoint, kwargs, headers)
+            return self._build_multipart(endpoint, kwargs, headers, file_manager)
         payload = self.serde.serialize(kwargs, endpoint.input)
         headers.update(payload.headers)
         return payload.aiter_bytes()
@@ -466,6 +467,7 @@ class AsyncClient(AbstractClient):
         endpoint: ClientEndpoint,
         model: IODescriptor | dict[str, t.Any],
         headers: dict[str, str],
+        file_manager: ClientFileManager,
     ) -> aiohttp.FormData:
         def is_file_field(k: str) -> bool:
             if isinstance(model, IODescriptor):
@@ -491,7 +493,7 @@ class AsyncClient(AbstractClient):
                 value = [value]
 
             for v in value:
-                file = self._file_manager.get_file(v)
+                file = file_manager.get_file(v)
                 if isinstance(file, str):
                     data[name] = file
                 else:

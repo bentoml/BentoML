@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import copy
+import random
 import socket
 import threading
 import time
@@ -14,12 +17,21 @@ from PIL import Image
 import bentoml
 from _bentoml_impl.client.base import ClientFileManager
 from _bentoml_impl.client.proxy2 import AsyncClient
+from _bentoml_impl.tasks import Sqlite3Store
 from bentoml._internal.configuration.containers import BentoMLContainer
+from bentoml.exceptions import BentoMLException
+
+slow_started = threading.Event()
+slow_release = threading.Event()
+waiting_started = threading.Event()
+waiting_release = threading.Event()
+task_received = threading.Event()
 
 
 @pytest.fixture(autouse=True)
 def no_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
 
 
 @bentoml.service(metrics={"enabled": False})
@@ -40,14 +52,55 @@ class ImageService:
             "pixel": list(image.getpixel((0, 0))),
         }
 
+    @bentoml.api
+    def inspect_slow(self, image: Image.Image) -> int:
+        return image.width
+
+    @bentoml.api
+    def inspect_waiting(self, image: Image.Image) -> int:
+        return image.width
+
+    @bentoml.api
+    def inspect_error(self, image: Image.Image) -> int:
+        raise RuntimeError("expected service failure")
+
+    @bentoml.task
+    def inspect_task(self, image: Image.Image) -> int:
+        image.load()
+        task_received.set()
+        return image.width
+
 
 @pytest.fixture(scope="module")
 def image_service_url() -> t.Iterator[str]:
     config = copy.deepcopy(BentoMLContainer.config.get())
+    # Serving normally initializes the task database before starting the ASGI app.
+    Sqlite3Store.init_db(BentoMLContainer.result_store_file.get())
+    app = ImageService.to_asgi()
+
+    async def gated_app(scope, receive, send):
+        path = scope.get("path")
+        if path in ("/inspect_slow", "/inspect_waiting"):
+            started, release = (
+                (slow_started, slow_release)
+                if path == "/inspect_slow"
+                else (waiting_started, waiting_release)
+            )
+            started.set()
+            while not release.is_set():
+                await asyncio.sleep(0.01)
+        await app(scope, receive, send)
+
     with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024 * 1024)
         listener.bind(("127.0.0.1", 0))
         server = uvicorn.Server(
-            uvicorn.Config(ImageService.to_asgi(), loop="asyncio", log_level="error")
+            uvicorn.Config(
+                gated_app,
+                loop="asyncio",
+                log_level="error",
+                timeout_graceful_shutdown=1,
+            )
         )
         thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]})
         thread.start()
@@ -60,6 +113,8 @@ def image_service_url() -> t.Iterator[str]:
             assert server.started
             yield f"http://127.0.0.1:{listener.getsockname()[1]}"
         finally:
+            slow_release.set()
+            waiting_release.set()
             server.should_exit = True
             thread.join(timeout=10)
             BentoMLContainer.config.set(config)
@@ -116,6 +171,80 @@ async def test_async_client_uploads_image(
     async with client_cls(image_service_url, token="") as client:
         assert await client.inspect_image(image=image) == expected
         assert await client.inspect_image(image=image) == expected
+
+
+def test_sync_client_submits_image(image_service_url: str) -> None:
+    with Image.new("RGB", (2, 3)) as image:
+        with bentoml.SyncHTTPClient(image_service_url, token="") as client:
+            task = client.inspect_task.submit(image=image)
+            deadline = time.monotonic() + 10
+            while task.get_status().value in ("pending", "in_progress"):
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            assert task.get() == 2
+
+
+@pytest.mark.asyncio
+async def test_async_client_submits_image(image_service_url: str) -> None:
+    with Image.new("RGB", (2, 3)) as image:
+        async with bentoml.AsyncHTTPClient(image_service_url, token="") as client:
+            task = await client.inspect_task.submit(image=image)
+            deadline = time.monotonic() + 10
+            while (await task.get_status()).value in ("pending", "in_progress"):
+                assert time.monotonic() < deadline
+                await asyncio.sleep(0.01)
+            assert await task.get() == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("client_cls", [bentoml.AsyncHTTPClient, AsyncClient])
+@pytest.mark.parametrize("outcome", ["success", "error", "cancel"])
+async def test_concurrent_image_uploads_own_their_buffers(
+    image_service_url: str, client_cls, outcome: str
+) -> None:
+    slow_started.clear()
+    slow_release.clear()
+    waiting_started.clear()
+    waiting_release.clear()
+    # Keep the first multipart upload in flight while another request finishes.
+    pixels = random.Random(0).randbytes(2048 * 2048 * 3)
+    with Image.frombytes("RGB", (2048, 2048), pixels) as large:
+        with Image.new("RGB", (2, 3)) as small:
+            async with client_cls(image_service_url, token="") as client:
+                slow = asyncio.create_task(client.inspect_slow(image=large))
+                waiting = None
+                try:
+                    assert await asyncio.to_thread(slow_started.wait, 10)
+                    assert not slow.done()
+                    if outcome == "success":
+                        assert (await client.inspect_image(image=small))["size"] == [
+                            2,
+                            3,
+                        ]
+                    elif outcome == "error":
+                        with pytest.raises(BentoMLException) as exc:
+                            await client.inspect_error(image=small)
+                        assert exc.value.error_code == 500
+                    else:
+                        waiting = asyncio.create_task(
+                            client.inspect_waiting(image=small)
+                        )
+                        assert await asyncio.to_thread(waiting_started.wait, 10)
+                        waiting.cancel()
+                        with pytest.raises(asyncio.CancelledError):
+                            await waiting
+                    waiting_release.set()
+                    slow_release.set()
+                    assert await asyncio.wait_for(slow, 10) == 2048
+                finally:
+                    slow_release.set()
+                    waiting_release.set()
+                    for task in (slow, waiting):
+                        if task is not None:
+                            if not task.done():
+                                task.cancel()
+                            with contextlib.suppress(Exception, asyncio.CancelledError):
+                                await task
 
 
 def test_image_buffer_is_owned_by_file_manager() -> None:

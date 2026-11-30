@@ -381,33 +381,37 @@ class ServiceAppFactory(BaseAppFactory):
 
         from ..client import RemoteProxy
 
-        # Call on_shutdown hook with optional ctx or context parameter
-        for name in dir(self.service.inner):
-            member = getattr(self.service.inner, name)
-            if (
-                not name.startswith("__")
-                and callable(member)
-                and getattr(member, "__bentoml_shutdown_hook__", False)
-            ):
-                logger.info("Running cleanup hook: %s", name)
-                result = getattr(
-                    self._service_instance, name
-                )()  # call the bound method
-                if inspect.isawaitable(result):
-                    await result
-                    logger.info("Completed async cleanup hook: %s", name)
-                else:
-                    logger.info("Completed cleanup hook: %s", name)
+        async def run_shutdown_hook(name: str) -> None:
+            logger.info("Running cleanup hook: %s", name)
+            result = getattr(self._service_instance, name)()
+            if inspect.isawaitable(result):
+                await result
+                logger.info("Completed async cleanup hook: %s", name)
+            else:
+                logger.info("Completed cleanup hook: %s", name)
 
-        await cleanup()
-        own_proxy = getattr(self._service_instance, "__self_proxy__", None)
-        if isinstance(own_proxy, RemoteProxy):
-            await own_proxy.close()
+        async with contextlib.AsyncExitStack() as stack:
+            if hasattr(self, "_result_store"):
+                stack.push_async_callback(
+                    self._result_store.__aexit__, None, None, None
+                )
+            stack.callback(set_current_service, None)
+            stack.callback(setattr, self, "_service_instance", None)
+            own_proxy = getattr(self._service_instance, "__self_proxy__", None)
+            if isinstance(own_proxy, RemoteProxy):
+                stack.push_async_callback(own_proxy.close)
+            stack.push_async_callback(cleanup)
+
+            # The stack runs hooks in their original order and continues on errors.
+            for name in reversed(dir(self.service.inner)):
+                member = getattr(self.service.inner, name)
+                if (
+                    not name.startswith("__")
+                    and callable(member)
+                    and getattr(member, "__bentoml_shutdown_hook__", False)
+                ):
+                    stack.push_async_callback(run_shutdown_hook, name)
         logger.info("Service instance cleanup finalized")
-        self._service_instance = None
-        set_current_service(None)
-        if hasattr(self, "_result_store"):
-            await self._result_store.__aexit__(None, None, None)
 
     async def livez(self, _: Request) -> Response:
         from starlette.exceptions import HTTPException

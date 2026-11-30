@@ -57,11 +57,13 @@ class BaseAppFactory(abc.ABC):
             ret = on_startup(app)
             if inspect.isawaitable(ret):
                 await ret
-        yield
-        for on_shutdown in self.on_shutdown:
-            ret = on_shutdown(app)
-            if inspect.isawaitable(ret):
-                await ret
+        try:
+            yield
+        finally:
+            for on_shutdown in self.on_shutdown:
+                ret = on_shutdown(app)
+                if inspect.isawaitable(ret):
+                    await ret
 
     def mark_as_ready(self, _: Starlette) -> None:
         self._is_ready = True

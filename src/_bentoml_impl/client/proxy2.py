@@ -709,11 +709,18 @@ class RemoteProxy(AbstractClient, t.Generic[T]):
             self._inner = None
 
     async def __aenter__(self) -> t.Self:
-        await self._async.__aenter__()
-        self.endpoints = self._sync.endpoints = self._async.endpoints
-        self._sync._setup_endpoints()
-        self._setup_endpoints()
+        try:
+            await self._async.__aenter__()
+            self.endpoints = self._sync.endpoints = self._async.endpoints
+            self._sync._setup_endpoints()
+            self._setup_endpoints()
+        except BaseException:
+            await self.close()
+            raise
         return self
+
+    async def __aexit__(self, *args: object) -> None:
+        await self.close()
 
     @property
     def to_async(self) -> AsyncClient:

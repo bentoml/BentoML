@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import functools
 import json
 import logging
@@ -326,9 +327,15 @@ class RemoteRunnerClient(RunnerHandle):
                 data=data,
                 headers=headers,
             ) as resp:
+                decoder = codecs.getincrementaldecoder("utf-8")()
                 async for b in resp.content.iter_any():
-                    # convert bytes to string
-                    yield b.decode()
+                    # A network chunk can end inside a UTF-8 character.
+                    text = decoder.decode(b)
+                    if text:
+                        yield text
+                text = decoder.decode(b"", final=True)
+                if text:
+                    yield text
 
         except aiohttp.ClientOSError as e:
             raise RemoteException("Failed to connect to runner server.") from e

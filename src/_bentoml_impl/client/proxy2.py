@@ -81,6 +81,14 @@ class SessionManager:
         self._timeout = aiohttp.ClientTimeout(total=timeout)
         self._parsed_url = urlparse(url)
 
+    @property
+    def base_url(self) -> str:
+        if self._app is not None or self._parsed_url.scheme == "file":
+            return "http://127.0.0.1:3000"
+        if self._parsed_url.scheme == "tcp":
+            return f"http://{self._parsed_url.netloc}"
+        return self._parsed_url.geturl()
+
     def _make_client(self) -> aiohttp.ClientSession:
         """Create a new session with a fresh connector.
 
@@ -92,19 +100,13 @@ class SessionManager:
             from aiohttp_asgi_connector import ASGIApplicationConnector
 
             connector = ASGIApplicationConnector(self._app)  # type: ignore[arg-type]
-            base_url = "http://127.0.0.1:3000"
         elif self._parsed_url.scheme == "file":
             from aiohttp import UnixConnector
 
             connector = UnixConnector(path=uri_to_path(self._parsed_url.geturl()))
-            base_url = "http://127.0.0.1:3000"
-        elif self._parsed_url.scheme == "tcp":
-            base_url = f"http://{self._parsed_url.netloc}"
-        else:
-            base_url = self._parsed_url.geturl()
 
         return aiohttp.ClientSession(
-            base_url=base_url,
+            base_url=self.base_url,
             headers=self._headers,
             timeout=self._timeout,
             connector=connector,
@@ -725,7 +727,7 @@ class RemoteProxy(AbstractClient, t.Generic[T]):
 
     @property
     def client_url(self) -> str:
-        return str(self._async.client._base_url)  # type: ignore[attr-defined]
+        return self._async._session_manager.base_url
 
     async def is_ready(self, timeout: int | None = None) -> bool:
         return await self._async.is_ready(timeout=timeout)

@@ -14,11 +14,19 @@ if t.TYPE_CHECKING:
     from starlette.types import Message
 
 
-async def _consume_response(response: Response) -> bytes:
+async def _consume_response(
+    response: Response,
+) -> tuple[int, list[tuple[bytes, bytes]], bytes]:
     # This will collect the response body into a buffer
     # and run until the background task is done
     buffer = io.BytesIO()
-    scope: dict[str, t.Any] = {"type": "http"}
+    scope: dict[str, t.Any] = {
+        "type": "http",
+        "method": "GET",
+        "headers": [],
+    }
+    status = response.status_code
+    headers = response.raw_headers
 
     def receive() -> t.Awaitable[Message]:
         # A fake receive that never returns
@@ -27,12 +35,15 @@ async def _consume_response(response: Response) -> bytes:
         return fut
 
     async def send(message: Message) -> None:
-        if message.get("type") != "http.response.body":
-            return
-        buffer.write(message.get("body", b""))
+        nonlocal status, headers
+        if message["type"] == "http.response.start":
+            status = message["status"]
+            headers = list(message.get("headers", []))
+        elif message["type"] == "http.response.body":
+            buffer.write(message.get("body", b""))
 
     await response(scope, receive, send)
-    return buffer.getvalue()
+    return status, headers, buffer.getvalue()
 
 
 class Serde(abc.ABC):
@@ -105,14 +116,14 @@ class JSONSerde(Serde):
         return request
 
     async def serialize_response(self, response: Response) -> bytes:
-        response_dict = {
-            "status": response.status_code,
-            "headers": list(response.headers.items()),
-            "content": base64.b64encode(await _consume_response(response)).decode(
-                "ascii"
-            ),
-        }
-        return json.dumps(response_dict, separators=(",", ":")).encode()
+        status, headers, body = await _consume_response(response)
+        return self.json_encode(
+            {
+                "status": status,
+                "headers": headers,
+                "content": base64.b64encode(body).decode("ascii"),
+            }
+        )
 
     async def deserialize_response(self, data: bytes) -> Response:
         response_dict = json.loads(data)
@@ -121,6 +132,7 @@ class JSONSerde(Serde):
             status_code=response_dict["status"],
         )
         response.raw_headers = [
-            tuple(map(str.encode, h)) for h in response_dict["headers"]
+            (name.encode(self.HEADERS_ENCODING), value.encode(self.HEADERS_ENCODING))
+            for name, value in response_dict["headers"]
         ]
         return response

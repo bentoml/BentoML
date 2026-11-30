@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import typing as t
 from functools import lru_cache
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 from bentoml.exceptions import InternalServerError
@@ -88,7 +89,7 @@ def exception_schema(ex: t.Type[BentoMLException]) -> t.Iterable[FilledException
     yield FilledExceptionSchema(
         title=ex.__name__,
         type="object",
-        description=ex.error_code.phrase,
+        description=HTTPStatus(ex.error_code).phrase,
         properties=error_properties,
         required=["error"],
     )

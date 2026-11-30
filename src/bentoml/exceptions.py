@@ -8,14 +8,14 @@ class BentoMLException(Exception):
     Base class for all BentoML's errors. Each custom exception should be derived from this class.
     """
 
-    error_code = HTTPStatus.INTERNAL_SERVER_ERROR
-    error_mapping: dict[HTTPStatus, type[BentoMLException]] = {}
+    error_code: int = HTTPStatus.INTERNAL_SERVER_ERROR
+    error_mapping: dict[int, type[BentoMLException]] = {}
 
     def __init_subclass__(cls) -> None:
         if "error_code" in cls.__dict__:
             cls.error_mapping.setdefault(cls.error_code, cls)
 
-    def __init__(self, message: str, *, error_code: HTTPStatus | None = None):
+    def __init__(self, message: str, *, error_code: int | None = None):
         self.message = message
         if error_code is not None:
             self.error_code = error_code

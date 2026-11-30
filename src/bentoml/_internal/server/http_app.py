@@ -372,7 +372,7 @@ class HTTPAppFactory(BaseAppFactory):
                             ann,
                         )
 
-                    status = e.error_code.value
+                    status = int(e.error_code)
                     if 400 <= status < 500 and status not in (401, 403):
                         response = JSONResponse(
                             content="BentoService error handling API request: %s"

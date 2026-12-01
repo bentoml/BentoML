@@ -102,7 +102,7 @@ def _gen_input_casting_func_for_tensor(
         elif LazyType["tf.Tensor"]("tensorflow.Tensor").isinstance(item):
             item = np.array(memoryview(item)).astype(to_dtype, copy=False)  # type: ignore
         elif LazyType["torch.Tensor"]("torch.Tensor").isinstance(item):
-            item = item.numpy().astype(to_dtype, copy=False)
+            item = item.detach().cpu().numpy().astype(to_dtype, copy=False)
         else:
             raise TypeError(
                 "`run` of ONNXRunnable only takes `numpy.ndarray`, `pd.DataFrame`, `tf.Tensor`, `torch.Tensor` or a list as input Tensor type"

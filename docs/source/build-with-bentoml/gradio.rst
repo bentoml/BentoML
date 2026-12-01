@@ -7,11 +7,11 @@ Add a UI with Gradio
 Prerequisites
 -------------
 
-The integration requires FastAPI and Gradio. Install them using ``pip``.
+This example uses FastAPI and Gradio 5. Install them using ``pip``.
 
 .. code-block:: bash
 
-    pip install fastapi gradio
+    pip install fastapi "gradio>=5,<6"
 
 Basic usage
 -----------
@@ -90,11 +90,20 @@ Follow the steps below to integrate Gradio with a BentoML Service.
         class Summarization:
               ...
 
-5. Start the Service using ``bentoml serve``, and access the Gradio UI at ``http://localhost:3000/ui``. You can also call BentoML's API endpoint ``summarize`` at ``http://localhost:3000/``.
+5. Save the Service as ``service.py``, run the command below, and open the Gradio UI at ``http://localhost:3000/ui``.
 
-   .. code-block:: python
+   .. code-block:: bash
 
-        bentoml serve
+        bentoml serve service:Summarization
+
+   To call the BentoML API directly, send a POST request to ``/summarize``.
+   The request body contains a list of texts under ``texts``.
+
+   .. code-block:: bash
+
+        curl -X POST http://localhost:3000/summarize \
+          -H 'Content-Type: application/json' \
+          -d '{"texts": ["BentoML serves models."]}'
 
    .. image:: ../../_static/img/build-with-bentoml/gradio/gradio-ui-bentoml.png
       :alt: Gradio UI for a BentoML Service

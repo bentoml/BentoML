@@ -30,12 +30,12 @@ def mount_gradio_app(blocks: Blocks, path: str, name: str = "gradio_ui"):
 
     Both of the following examples are allowed::
 
-        @bentoml.gradio.mount_gradio_app(blocks)
+        @bentoml.gradio.mount_gradio_app(blocks, path="/ui")
         @bentoml.service()
         class MyService: ...
 
         @bentoml.service()
-        @bentoml.gradio.mount_gradio_app(blocks)
+        @bentoml.gradio.mount_gradio_app(blocks, path="/ui")
         class MyService: ...
 
     """

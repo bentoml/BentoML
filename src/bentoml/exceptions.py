@@ -96,6 +96,30 @@ class ServiceUnavailable(BentoMLException):
     error_code = HTTPStatus.SERVICE_UNAVAILABLE
 
 
+class BatchQueueError(BentoMLException):
+    """Raised when a batch dispatcher rejects a request."""
+
+    status: HTTPStatus
+    reason: str
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, error_code=self.status)
+
+
+class BatchQueueFull(BatchQueueError):
+    """The incoming request would exceed the dispatcher's pending item limit."""
+
+    status = HTTPStatus.TOO_MANY_REQUESTS
+    reason = "batch_queue_full"
+
+
+class BatchQueueTimeout(BatchQueueError):
+    """Part or all of a request expired while waiting for dispatch."""
+
+    status = HTTPStatus.GATEWAY_TIMEOUT
+    reason = "batch_queue_timeout"
+
+
 class BentoMLConfigException(BentoMLException):
     """Raised when BentoML is mis-configured or when required configuration is missing"""
 

@@ -31,6 +31,7 @@ from bentoml._internal.types import LazyType
 from bentoml._internal.utils import is_async_callable
 from bentoml._internal.utils.metrics import exponential_buckets
 from bentoml._internal.utils.uri import join_paths
+from bentoml.exceptions import BatchQueueError
 from bentoml.exceptions import BentoMLException
 from bentoml.exceptions import ServiceUnavailable
 
@@ -132,6 +133,11 @@ class ServiceAppFactory(BaseAppFactory):
                     AutoContainer.get_batch_size, batch_dim=method.batch_dim[0]
                 ),
                 batch_dim=method.batch_dim,
+                max_batch_wait_ms=method.max_batch_wait_ms,
+                queue_policy=method.queue_policy,
+                queue_timeout_ms=method.queue_timeout_ms,
+                max_queue_items=method.max_queue_items,
+                name=f"{service.name}.{name}",
             )
 
     @functools.cached_property
@@ -380,6 +386,12 @@ class ServiceAppFactory(BaseAppFactory):
         from _bentoml_sdk.service.dependency import cleanup
 
         from ..client import RemoteProxy
+
+        for dispatcher in self.dispatchers.values():
+            dispatcher.shutdown()
+        await asyncio.gather(
+            *(dispatcher.wait_closed() for dispatcher in self.dispatchers.values())
+        )
 
         # Call on_shutdown hook with optional ctx or context parameter
         for name in dir(self.service.inner):
@@ -678,6 +690,12 @@ class ServiceAppFactory(BaseAppFactory):
             from bentoml._internal.runner.container import AutoContainer
             from bentoml._internal.utils import is_async_callable
 
+            if len(batches) == 0:
+                return []
+
+            batch, indices = AutoContainer.batches_to_batch(
+                batches, method.batch_dim[0]
+            )
             if self.enable_metrics:
                 self.adaptive_batch_size_hist.labels(  # type: ignore
                     runner_name=self.service.name,
@@ -685,14 +703,7 @@ class ServiceAppFactory(BaseAppFactory):
                     method_name=name,
                     service_version=server_context.bento_version,
                     service_name=server_context.bento_name,
-                ).observe(len(batches))
-
-            if len(batches) == 0:
-                return []
-
-            batch, indices = AutoContainer.batches_to_batch(
-                batches, method.batch_dim[0]
-            )
+                ).observe(indices[-1])
             if is_async_callable(func):
                 result = await func(batch, **kwargs)
             else:
@@ -724,6 +735,11 @@ class ServiceAppFactory(BaseAppFactory):
                 "detail": exc.errors(include_context=False, include_input=False),
             }
             resp = JSONResponse(data, status_code=400)
+        except BatchQueueError as exc:
+            resp = JSONResponse(
+                {"error": str(exc), "code": exc.reason},
+                status_code=exc.error_code.value,
+            )
         except BentoMLException as exc:
             log_exception(request)
             status = exc.error_code.value

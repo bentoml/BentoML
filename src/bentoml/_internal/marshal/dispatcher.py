@@ -4,16 +4,22 @@ import asyncio
 import collections
 import functools
 import logging
-import time
 import typing as t
+from contextlib import contextmanager
 from functools import cached_property
 
 import attr
 import numpy as np
 from starlette.concurrency import run_in_threadpool
 
+from bentoml.exceptions import BatchQueueFull
+from bentoml.exceptions import BatchQueueTimeout
+from bentoml.exceptions import InvalidArgument
+
 from ..utils import is_async_callable
 from ..utils.alg import TokenBucket
+from .config import QueuePolicy
+from .config import validate_batching_options
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +27,7 @@ logger = logging.getLogger(__name__)
 class NonBlockSema:
     def __init__(self, count: int):
         self.sema = count
+        self._release_events: set[asyncio.Event] = set()
 
     def acquire(self):
         if self.sema < 1:
@@ -33,6 +40,16 @@ class NonBlockSema:
 
     def release(self):
         self.sema += 1
+        for event in self._release_events:
+            event.set()
+
+    @contextmanager
+    def notify_on_release(self, event: asyncio.Event) -> t.Iterator[None]:
+        self._release_events.add(event)
+        try:
+            yield
+        finally:
+            self._release_events.remove(event)
 
 
 class Optimizer:
@@ -101,23 +118,30 @@ T_OUT = t.TypeVar("T_OUT")
 
 
 @attr.define
+class _Request(t.Generic[T_OUT]):
+    future: asyncio.Future[T_OUT | Exception]
+    remaining_parts: int = 1
+    outputs: dict[int, T_OUT] = attr.field(factory=dict)
+
+
+@attr.define
 class Job(t.Generic[T_IN, T_OUT]):
     enqueue_time: float
     data: T_IN
-    future: asyncio.Future[T_OUT | Exception]
-    dispatch_time: float = 0
+    size: int
+    request: _Request[T_OUT]
+    offset: int = 0
+
+
+class _DispatchCancelled(Exception):
+    """Use the dispatcher's fallback for a request rejected by the scheduler."""
 
 
 class CorkDispatcher(t.Generic[T_IN, T_OUT]):
-    """
-    A decorator that:
-        * wrap batch function
-        * implement CORK algorithm to cork & release calling of wrapped function
-    The wrapped function should be an async function.
-    """
+    """Collect calls to a batch function and distribute its results."""
 
     callback: t.Callable[[t.Sequence[T_IN]], t.Coroutine[None, None, t.Sequence[T_OUT]]]
-    # the interval between each poll
+    # Keep the original scheduler's look-ahead in its adaptive readiness formula.
     TICKET_INTERVAL = 0.001
 
     def __init__(
@@ -125,57 +149,101 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
         max_latency_in_ms: int,
         max_batch_size: int,
         *,
-        shared_sema: t.Optional[NonBlockSema] = None,
+        shared_sema: NonBlockSema | None = None,
         fallback: t.Callable[[], T_OUT],
         get_batch_size: t.Callable[[T_IN], int] = lambda x: x.sample.batch_size,
         batch_dim: tuple[int, int] = (0, 0),
+        max_batch_wait_ms: float | None = None,
+        queue_policy: QueuePolicy = "legacy",
+        queue_timeout_ms: float | None = None,
+        max_queue_items: int | None = None,
+        name: str = "",
     ) -> None:
-        ...
-        """
-        params:
-            * max_latency_in_ms: max_latency_in_ms for inbound tasks in milliseconds
-            * max_batch_size: max batch size of inbound tasks
-            * shared_sema: semaphore to limit concurrent outbound tasks
-            * get_batch_size: callable to get batch size from inputs
-            * batch_dim: tuple of (input_dim, output_dim) of batch
-            * fallback: callable to return fallback result
-        raises:
-            * all possible exceptions the decorated function has
-        """
+        validate_batching_options(
+            batchable=True,
+            max_batch_wait_ms=max_batch_wait_ms,
+            queue_policy=queue_policy,
+            queue_timeout_ms=queue_timeout_ms,
+            max_queue_items=max_queue_items,
+        )
         self.max_latency = max_latency_in_ms / 1000.0
+        self.max_batch_size = int(max_batch_size)
+        self.max_batch_wait = (
+            None if max_batch_wait_ms is None else max_batch_wait_ms / 1000.0
+        )
+        self.queue_policy = queue_policy
+        self.queue_timeout = (
+            None if queue_timeout_ms is None else queue_timeout_ms / 1000.0
+        )
+        self.max_queue_items = max_queue_items
         self.fallback = fallback
         self.optimizer = Optimizer(self.max_latency)
-        self.max_batch_size = int(max_batch_size)
-
-        self._controller = None
-        self._queue: collections.deque[Job[T_IN, T_OUT]] = (
-            collections.deque()
-        )  # TODO(bojiang): maxlen
         self.get_batch_size = get_batch_size
         self.batch_dim = batch_dim
-        # at most 1 batch can be processed at the same time
+        self.name = name
+
+        # Each request has at most one waiting fragment. Its key stays in order
+        # when it is replaced by a smaller tail, preserving the original deadline.
+        self._queue: collections.OrderedDict[
+            asyncio.Future[T_OUT | Exception], Job[T_IN, T_OUT]
+        ] = collections.OrderedDict()
+        self._queued_items = 0
+        self._controller: asyncio.Task[None] | None = None
+        self._active: dict[asyncio.Task[None], tuple[Job[T_IN, T_OUT], ...]] = {}
+        self._closed = False
         self._sema = shared_sema if shared_sema else NonBlockSema(1)
 
     def shutdown(self) -> None:
+        self._closed = True
         if self._controller is not None:
             self._controller.cancel()
-        for job in self._queue:
-            job.future.cancel()
+        for job in tuple(self._queue.values()):
+            self._finish(job, _DispatchCancelled())
+        for task, jobs in self._active.items():
+            task.cancel()
+            for job in jobs:
+                self._finish(job, _DispatchCancelled())
+        self._log_queue("shutdown", self._now() if self._controller else 0)
+
+    async def wait_closed(self) -> None:
+        tasks = list(self._active)
+        if self._controller is not None:
+            tasks.append(self._controller)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     @cached_property
     def _loop(self) -> asyncio.AbstractEventLoop:
-        return asyncio.get_event_loop()
+        return asyncio.get_running_loop()
 
     @cached_property
-    def _wake_event(self) -> asyncio.Condition:
-        return asyncio.Condition()
+    def _wake_event(self) -> asyncio.Event:
+        return asyncio.Event()
+
+    def _now(self) -> float:
+        return self._loop.time()
+
+    @property
+    def _oldest_job(self) -> Job[T_IN, T_OUT]:
+        return self._queue[next(iter(self._queue))]
+
+    def _log_queue(self, event: str, now: float) -> None:
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "Batch queue dispatcher=%s event=%s pending_jobs=%d pending_items=%d oldest_age_ms=%.3f",
+                self.name,
+                event,
+                len(self._queue),
+                self._queued_items,
+                (now - self._oldest_job.enqueue_time) * 1000 if self._queue else 0,
+            )
 
     def __call__(
         self,
         callback: t.Callable[
             [t.Sequence[T_IN]], t.Coroutine[None, None, t.Sequence[T_OUT]]
         ],
-    ) -> t.Callable[[T_IN], t.Coroutine[None, None, T_OUT | None]]:
+    ) -> t.Callable[[T_IN], t.Coroutine[None, None, T_OUT]]:
         if is_async_callable(callback):
             self.callback = callback
         else:
@@ -183,257 +251,340 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
 
         @functools.wraps(callback)
         async def _func(data: T_IN) -> T_OUT:
+            if self._closed:
+                return self.fallback()
             if self._controller is None:
                 self._controller = self._loop.create_task(self.controller())
             try:
-                r = await self.inbound_call(data)
+                result = await self.inbound_call(data)
             except asyncio.CancelledError:
+                if self.queue_policy == "legacy":
+                    return self.fallback()
+                raise
+            if isinstance(result, _DispatchCancelled):
                 return self.fallback()
-            if isinstance(r, Exception):
-                raise r
-            return r
+            if isinstance(result, Exception):
+                raise result
+            return result
 
         return _func
+
+    async def _wait_for_change(self, deadline: float | None = None) -> None:
+        # The controller inspects the queue and clears the event without yielding.
+        self._wake_event.clear()
+        if deadline is None:
+            await self._wake_event.wait()
+            return
+        delay = deadline - self._now()
+        if delay > 0:
+            timer = self._loop.call_later(delay, self._wake_event.set)
+            try:
+                await self._wake_event.wait()
+            finally:
+                timer.cancel()
+
+    def _remove_waiting(self, future: asyncio.Future[T_OUT | Exception]) -> None:
+        if (job := self._queue.pop(future, None)) is not None:
+            self._queued_items -= job.size
+            self._wake_event.set()
+
+    def _reject(self, job: Job[T_IN, T_OUT], error: Exception, reason: str) -> None:
+        self._finish(job, error)
+        self._log_queue(reason, self._now())
+
+    def _queue_deadline(self) -> float | None:
+        if self.queue_timeout is None or not self._queue:
+            return None
+        return self._oldest_job.enqueue_time + self.queue_timeout
+
+    def _expire_waiting(self, now: float) -> None:
+        # The same timeout applies to all jobs, so only expired head jobs are visited.
+        while (deadline := self._queue_deadline()) is not None and deadline <= now:
+            self._reject(
+                self._oldest_job,
+                BatchQueueTimeout("The request expired while waiting for a batch"),
+                BatchQueueTimeout.reason,
+            )
 
     async def train_optimizer(
         self,
         num_required_reqs: int,
         num_reqs_to_train: int,
         training_batch_size: int,
-    ):
-        if self.max_batch_size < training_batch_size:
-            training_batch_size = self.max_batch_size
-
-        wait = 0.0
-        if training_batch_size > 1:
-            wait = min(
-                self.max_latency * 0.95,
-                # wait for at most approximated time to process 2n + 1 requests
-                (training_batch_size * 2 + 1) * self.optimizer.o_a + self.optimizer.o_b,
-            )
+    ) -> None:
+        training_batch_size = min(self.max_batch_size, training_batch_size)
+        wait = min(
+            self.max_latency * 0.95,
+            (training_batch_size * 2 + 1) * self.optimizer.o_a + self.optimizer.o_b,
+        )
 
         req_count = 0
-        try:
-            while req_count < num_reqs_to_train:
-                async with self._wake_event:  # block until there's any request in queue
-                    await self._wake_event.wait_for(self._queue.__len__)
+        while req_count < num_reqs_to_train:
+            now = self._now()
+            self._expire_waiting(now)
+            if not self._queue:
+                await self._wait_for_change()
+                continue
 
-                n = len(self._queue)
-                now = time.time()
-                # the wait time of the first request
-                w0 = now - self._queue[0].enqueue_time
-
-                # only cancel requests if there are more than enough for training
-                if n > num_required_reqs - req_count and w0 >= self.max_latency:
-                    # we're being very conservative and only canceling requests if they have already timed out
-                    self._queue.popleft().future.cancel()
-                    continue
-                if training_batch_size > 1:  # only wait if batch_size
-                    a = self.optimizer.o_a
-                    b = self.optimizer.o_b
-
-                    if (
-                        n < training_batch_size
-                        and (training_batch_size * a + b) + w0 <= wait
-                    ):
-                        await asyncio.sleep(self.TICKET_INTERVAL)
-                        continue
-                if self._sema.is_locked():
-                    await asyncio.sleep(self.TICKET_INTERVAL)
+            oldest = self._oldest_job
+            count = len(self._queue)
+            deadline = self._queue_deadline()
+            if self.queue_policy == "legacy" and count > num_required_reqs - req_count:
+                deadline = oldest.enqueue_time + self.max_latency
+                if deadline <= now:
+                    self._reject(oldest, _DispatchCancelled(), "legacy_latency")
                     continue
 
+            if self._sema.is_locked():
+                await self._wait_for_change(deadline)
+                continue
+
+            if 1 < training_batch_size and count < training_batch_size:
+                processing_time = (
+                    training_batch_size * self.optimizer.o_a + self.optimizer.o_b
+                )
+                ready_at = oldest.enqueue_time + wait - processing_time
+                if now < ready_at:
+                    await self._wait_for_change(
+                        ready_at if deadline is None else min(ready_at, deadline)
+                    )
+                    continue
+
+            if self._dispatch("adaptive", training=True):
                 req_count += 1
-                # call
-                self._sema.acquire()
-                inputs_info = tuple(self._get_inputs())
-                self._loop.create_task(self.outbound_call(inputs_info, training=True))
-        except Exception:
-            logger.exception("Error in training optimizer")
 
     async def controller(self) -> None:
-        """
-        A standalone coroutine to wait/dispatch calling.
-        """
-        try:
-            logger.debug("Starting dispatcher optimizer training...")
-            # warm up the model
-            await self.train_optimizer(
-                self.optimizer.N_SKIPPED_SAMPLE, self.optimizer.N_SKIPPED_SAMPLE + 6, 1
+        """Wake on arrivals, available execution capacity or the next deadline."""
+        with self._sema.notify_on_release(self._wake_event):
+            if self.max_batch_wait is None:
+                await self._train()
+            await self._dispatch_batches()
+
+    async def _train(self) -> None:
+        logger.debug("Starting dispatcher optimizer training")
+        skipped = self.optimizer.N_SKIPPED_SAMPLE
+        await self.train_optimizer(skipped, skipped + 6, 1)
+        for required, batch_size in ((6, 1), (5, 2), (3, 3)):
+            await self.train_optimizer(required, 1, batch_size)
+            self.optimizer.trigger_refresh()
+
+        if (
+            self.queue_policy == "legacy"
+            and self.optimizer.o_a + self.optimizer.o_b >= self.max_latency
+        ):
+            logger.warning(
+                "BentoML has detected that a service has a max latency that is likely too low for serving. If many 503 errors are encountered, try raising the 'runner.max_latency' in your BentoML configuration YAML file."
             )
+        logger.debug("Dispatcher optimizer training complete")
 
-            logger.debug("Dispatcher finished warming up model.")
-
-            await self.train_optimizer(6, 1, 1)
-            self.optimizer.trigger_refresh()
-            logger.debug("Dispatcher finished optimizer training request 1.")
-
-            await self.train_optimizer(5, 1, 2)
-            self.optimizer.trigger_refresh()
-            logger.debug("Dispatcher finished optimizer training request 2.")
-
-            await self.train_optimizer(3, 1, 3)
-            self.optimizer.trigger_refresh()
-            logger.debug("Dispatcher finished optimizer training request 3.")
-
-            if self.optimizer.o_a + self.optimizer.o_b >= self.max_latency:
-                logger.warning(
-                    "BentoML has detected that a service has a max latency that is likely too low for serving. If many 503 errors are encountered, try raising the 'runner.max_latency' in your BentoML configuration YAML file."
-                )
-            logger.debug("Dispatcher optimizer training complete.")
-        except Exception:  # pylint: disable=broad-except
-            logger.exception("Error training optimizer")
-
+    async def _dispatch_batches(self) -> None:
         while True:
-            try:
-                async with self._wake_event:  # block until there's any request in queue
-                    await self._wake_event.wait_for(self._queue.__len__)
+            now = self._now()
+            self._expire_waiting(now)
+            if not self._queue:
+                await self._wait_for_change()
+                continue
 
-                n = len(self._queue)
-                dt = self.TICKET_INTERVAL
-                decay = 0.95  # the decay rate of wait time
-                now = time.time()
-                # the wait time of the first request
-                w0 = now - self._queue[0].enqueue_time
-                # the wait time of the last request
-                wn = now - self._queue[-1].enqueue_time
-                a = self.optimizer.o_a
-                b = self.optimizer.o_b
+            oldest = self._oldest_job
+            count = len(self._queue)
+            busy = self._sema.is_locked()
+            deadline = self._queue_deadline()
+            if self.queue_policy == "legacy":
+                deadline = self._legacy_deadline(oldest, count, busy)
+                if deadline is not None and deadline <= now:
+                    self._reject(oldest, _DispatchCancelled(), "legacy_latency")
+                    continue
+            if busy:
+                await self._wait_for_change(deadline)
+                continue
 
-                # the estimated latency of the first request if we began processing now
-                latency_0 = w0 + a * n + b
+            reason, ready_at = self._batch_readiness()
+            if ready_at is not None and now < ready_at:
+                await self._wait_for_change(
+                    ready_at if deadline is None else min(ready_at, deadline)
+                )
+                continue
+            self._dispatch(reason)
 
-                if n > 1 and latency_0 >= self.max_latency:
-                    self._queue.popleft().future.cancel()
-                    continue
-                if self._sema.is_locked():
-                    if n == 1 and w0 >= self.max_latency:
-                        self._queue.popleft().future.cancel()
-                        continue
-                    await asyncio.sleep(self.TICKET_INTERVAL)
-                    continue
-                if (
-                    n < self.max_batch_size
-                    and n * (wn + dt + (a or 0)) <= self.optimizer.wait * decay
-                ):
-                    await asyncio.sleep(self.TICKET_INTERVAL)
-                    continue
-                # call
-                self._sema.acquire()
-                inputs_info = tuple(self._get_inputs())
-                self._loop.create_task(self.outbound_call(inputs_info))
-            except Exception:
-                logger.exception("Error processing batch requests")
+    def _legacy_deadline(
+        self, oldest: Job[T_IN, T_OUT], count: int, busy: bool
+    ) -> float | None:
+        if count > 1:
+            return (
+                oldest.enqueue_time
+                + self.max_latency
+                - (self.optimizer.o_a * count + self.optimizer.o_b)
+            )
+        if busy:
+            return oldest.enqueue_time + self.max_latency
+        return None
+
+    def _batch_readiness(self) -> tuple[str, float | None]:
+        if self.max_batch_wait is not None:
+            if self._queued_items >= self.max_batch_size:
+                return "full", None
+            if self.max_batch_wait == 0:
+                return "no_wait", None
+            return "window_elapsed", self._oldest_job.enqueue_time + self.max_batch_wait
+
+        count = len(self._queue)
+        if count >= self.max_batch_size:
+            return "adaptive", None
+        newest = self._queue[next(reversed(self._queue))]
+        return (
+            "adaptive",
+            newest.enqueue_time
+            + self.optimizer.wait * 0.95 / count
+            - self.TICKET_INTERVAL
+            - self.optimizer.o_a,
+        )
 
     async def inbound_call(self, data: T_IN) -> T_OUT | Exception:
-        now = time.time()
+        try:
+            size = self.get_batch_size(data)
+        except Exception:
+            if self.max_queue_items is not None:
+                raise
+            logger.exception(
+                "error in batch-size aware batching, falling back to regular batching method"
+            )
+            size = 1
+
+        now = self._now()
+        self._expire_waiting(now)
+        if self.max_queue_items is not None:
+            if size <= 0:
+                raise InvalidArgument(
+                    "A request to a bounded batch queue must contain items"
+                )
+            if self._queued_items + size > self.max_queue_items:
+                self._log_queue(BatchQueueFull.reason, now)
+                raise BatchQueueFull(
+                    "The request would exceed the batch queue item limit"
+                )
+
         future: asyncio.Future[T_OUT | Exception] = self._loop.create_future()
-        input_info = Job(now, data, future)
-        self._queue.append(input_info)
-        async with self._wake_event:
-            self._wake_event.notify_all()
-        return await future
+        request = _Request(future)
+        self._queue[future] = Job(now, data, size, request)
+        self._queued_items += size
+        self._log_queue("enqueue", now)
+        self._wake_event.set()
+        try:
+            # Handle caller cancellation explicitly so its queued fragment is
+            # removed immediately. Active jobs can still serve the other callers.
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            future.cancel()
+            self._remove_waiting(future)
+            request.outputs.clear()
+            self._log_queue("cancelled", self._now())
+            raise
+
+    def _dispatch(self, reason: str, *, training: bool = False) -> bool:
+        jobs = tuple(self._get_inputs())
+        if not jobs:
+            return False
+        self._sema.acquire()
+        task = self._loop.create_task(
+            self.outbound_call(jobs, reason, training=training)
+        )
+        self._active[task] = jobs
+        task.add_done_callback(self._outbound_done)
+        return True
+
+    def _outbound_done(self, task: asyncio.Task[None]) -> None:
+        jobs = self._active.pop(task)
+        if task.cancelled():
+            for job in jobs:
+                if not job.request.future.done():
+                    self._reject(job, _DispatchCancelled(), "cancelled")
+        self._sema.release()
 
     async def outbound_call(
-        self, inputs_info: tuple[Job[T_IN, T_OUT], ...], training: bool = False
-    ):
-        _time_start = time.time()
-        _done = False
-        batch_size = len(inputs_info)
-        logger.debug("Dynamic batching cork released, batch size: %d", batch_size)
+        self, jobs: tuple[Job[T_IN, T_OUT], ...], reason: str, *, training: bool
+    ) -> None:
+        start = self._now()
+        self._log_queue("dispatch", start)
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "Batch dispatch dispatcher=%s reason=%s batch_size=%d jobs=%d oldest_wait_ms=%.3f",
+                self.name,
+                reason,
+                sum(job.size for job in jobs),
+                len(jobs),
+                (start - jobs[0].enqueue_time) * 1000,
+            )
         try:
-            outputs = await self.callback(
-                tuple(t.cast(t.Any, input_info.data) for input_info in inputs_info)
-            )
-            assert len(outputs) == len(inputs_info)
-            for input_info, out in zip(inputs_info, outputs):
-                fut = input_info.future
-                if not fut.done():
-                    fut.set_result(out)
-            _done = True
-            self.optimizer.log_outbound(
-                n=len(inputs_info),
-                # fake wait as 0 for training requests
-                wait=_time_start - inputs_info[0].enqueue_time if not training else 0,
-                duration=time.time() - _time_start,
-            )
-        except Exception as e:  # pylint: disable=broad-except
-            for input_info in inputs_info:
-                fut = input_info.future
-                if not fut.done():
-                    fut.set_result(e)
-            _done = True
-        finally:
-            if not _done:
-                for input_info in inputs_info:
-                    fut = input_info.future
-                    if not fut.done():
-                        fut.cancel()
-            self._sema.release()
-
-    def _get_inputs(
-        self, num_batches: int | None = None
-    ) -> t.Iterable[Job[T_IN, T_OUT]]:
-        if num_batches is None:
-            num_batches = self.max_batch_size
-        batch_size = 0
-        while len(self._queue) > 0 and batch_size < num_batches:
+            outputs = await self.callback(tuple(job.data for job in jobs))
+            assert len(outputs) == len(jobs)
+            for job, output in zip(jobs, outputs):
+                self._finish(job, output)
+        except Exception as exc:  # noqa: BLE001
+            for job in jobs:
+                self._finish(job, exc)
+        else:
             try:
-                next_batch_size = self.get_batch_size(self._queue[0].data)
+                self.optimizer.log_outbound(
+                    n=len(jobs),
+                    wait=0 if training else start - jobs[0].enqueue_time,
+                    duration=self._now() - start,
+                )
             except Exception:
-                logger.exception(
-                    "error in batch-size aware batching, falling back to regular batching method",
-                )
-                next_batch_size = 1
-            if batch_size + next_batch_size <= num_batches:
-                batch_size += next_batch_size
-                yield self._queue.popleft()
-            else:
-                job = self._queue.popleft()
-                chunk_size = num_batches - batch_size  # chunk_size < next_batch_size
-                first_job, second_job = self.split_job(
-                    job, [0, chunk_size, next_batch_size]
-                )
-                batch_size += chunk_size
-                self._queue.appendleft(second_job)
-                yield first_job
+                logger.exception("Error updating the batch optimizer")
 
-    def split_job(
-        self, job: Job[T_IN, T_OUT], split_indexes: list[int]
-    ) -> tuple[Job[T_IN, T_OUT], Job[T_IN, T_OUT]]:
-        """Split the job into two child jobs and process them separately."""
+    def _finish(self, job: Job[T_IN, T_OUT], result: T_OUT | Exception) -> None:
+        request = job.request
+        if request.future.done():
+            return
+        if isinstance(result, Exception):
+            self._remove_waiting(request.future)
+            request.outputs.clear()
+            request.future.set_result(result)
+            return
+        if not request.outputs and request.remaining_parts == 1 and job.offset == 0:
+            request.future.set_result(result)
+            return
+
+        request.remaining_parts -= 1
+        request.outputs[job.offset] = result
+        if request.remaining_parts == 0:
+            from ..runner.container import AutoContainer
+
+            try:
+                outputs = [
+                    request.outputs[offset] for offset in sorted(request.outputs)
+                ]
+                result, _ = AutoContainer.batches_to_batch(outputs, self.batch_dim[1])
+            except Exception as exc:  # noqa: BLE001
+                result = exc
+            request.outputs.clear()
+            request.future.set_result(result)
+
+    def _get_inputs(self) -> t.Iterator[Job[T_IN, T_OUT]]:
+        batch_size = 0
+        while self._queue and batch_size < self.max_batch_size:
+            job = self._oldest_job
+            available = self.max_batch_size - batch_size
+            if job.size <= available:
+                self._remove_waiting(job.request.future)
+            else:
+                try:
+                    job = self._split_job(job, available)
+                except Exception as exc:  # noqa: BLE001
+                    self._finish(job, exc)
+                    continue
+            batch_size += job.size
+            yield job
+
+    def _split_job(self, job: Job[T_IN, T_OUT], size: int) -> Job[T_IN, T_OUT]:
         from ..runner.container import AutoContainer
 
-        logger.debug(
-            "Splitting batch into two child batches with indexes: %s", split_indexes
+        first, rest = AutoContainer.batch_to_batches(
+            job.data, [0, size, job.size], self.batch_dim[0]
         )
-        split_batches = AutoContainer.batch_to_batches(
-            job.data, split_indexes, self.batch_dim[0]
+        job.request.remaining_parts += 1
+        self._queue[job.request.future] = attr.evolve(
+            job, data=rest, size=job.size - size, offset=job.offset + size
         )
-        assert len(split_batches) == 2
-        first_child = attr.evolve(
-            job, data=split_batches[0], future=self._loop.create_future()
-        )
-        second_child = attr.evolve(
-            job, data=split_batches[1], future=self._loop.create_future()
-        )
-
-        def child_done_callback(fut: asyncio.Future[T_OUT | Exception]):
-            if fut.cancelled():
-                job.future.cancel()
-                return
-            if job.future.done():
-                return
-            result = fut.result()
-            if isinstance(result, Exception):
-                job.future.set_result(result)
-                return
-            if first_child.future.done() and second_child.future.done():
-                result, _ = AutoContainer.batches_to_batch(
-                    [first_child.future.result(), second_child.future.result()],
-                    self.batch_dim[1],
-                )
-                job.future.set_result(result)
-
-        first_child.future.add_done_callback(child_done_callback)
-        second_child.future.add_done_callback(child_done_callback)
-        return first_child, second_child
+        self._queued_items -= size
+        return attr.evolve(job, data=first, size=size)

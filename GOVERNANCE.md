@@ -12,7 +12,7 @@ outline how that participation takes place.
 * Code of Conduct: https://github.com/bentoml/BentoML/blob/main/CODE_OF_CONDUCT.md
 * Development guidelines: https://github.com/bentoml/BentoML/blob/main/DEVELOPMENT.md
 * BentoML contributor mailing list: https://groups.google.com/forum/#!forum/bentoml
-* BentoML contributor slack channel: https://bentoml.slack.com/archives/CKC2JP3TM
+* BentoML community forum: https://forum.modular.com/c/bento/31
 
 
 ## Roles And Responsibilities
@@ -29,7 +29,7 @@ As a contributor, you may find yourself doing one or more of the following:
 
 * Support new users by answering questions on the
     [github issue tracker](https://github.com/bentoml/BentoML/issues) and the
-    [#bentoml-users slack channel](https://join.slack.bentoml.org).
+    [BentoML community forum](https://forum.modular.com/c/bento/31).
 * Report issues you're facing and "Thumbs up" on issues and feature requests that are
     relevant to you in BentoML's [issue tracker](https://github.com/bentoml/BentoML/issues).
 * Investigate bugs and reviewing other developer's pull requests.

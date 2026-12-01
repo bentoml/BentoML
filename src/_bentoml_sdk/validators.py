@@ -139,9 +139,10 @@ class FileSchema:
             media_type = obj.content_type
         elif is_file_like(obj):
             body = obj.read()
+            name = getattr(obj, "name", None)
             filename = (
-                os.path.basename(fn)
-                if (fn := getattr(obj, "name", None)) is not None
+                os.fsdecode(name)
+                if isinstance(name, (str, bytes, os.PathLike))
                 else None
             )
         elif isinstance(obj, bytes):

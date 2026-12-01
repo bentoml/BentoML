@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import typing as t
 
+from bentoml._internal.marshal.config import QueuePolicy
 from bentoml._internal.types import LazyType
 
 from .io_models import IODescriptor
@@ -54,6 +55,10 @@ def api(
     batch_dim: int | tuple[int, int] = ...,
     max_batch_size: int = ...,
     max_latency_ms: int = ...,
+    max_batch_wait_ms: float | None = ...,
+    queue_policy: QueuePolicy = ...,
+    queue_timeout_ms: float | None = ...,
+    max_queue_items: int | None = ...,
 ) -> t.Callable[[t.Callable[t.Concatenate[t.Any, P], R]], APIMethod[P, R]]: ...
 
 
@@ -68,6 +73,10 @@ def api(
     batch_dim: int | tuple[int, int] = 0,
     max_batch_size: int = 100,
     max_latency_ms: int = 60000,
+    max_batch_wait_ms: float | None = None,
+    queue_policy: QueuePolicy = "legacy",
+    queue_timeout_ms: float | None = None,
+    max_queue_items: int | None = None,
 ) -> (
     APIMethod[P, R]
     | t.Callable[[t.Callable[t.Concatenate[t.Any, P], R]], APIMethod[P, R]]
@@ -84,7 +93,11 @@ def api(
         batchable: Whether the API is batchable.
         batch_dim: The batch dimension of the API.
         max_batch_size: The maximum batch size of the API.
-        max_latency_ms: The maximum latency of the API.
+        max_latency_ms: Latency budget used by the adaptive dispatcher and legacy rejection policy.
+        max_batch_wait_ms: Fixed accumulation window in milliseconds. None uses adaptive batching.
+        queue_policy: Whether to use legacy latency-based rejection or wait for execution.
+        queue_timeout_ms: Optional actual queue timeout in milliseconds, supported with "wait".
+        max_queue_items: Maximum number of waiting batch elements, required with "wait".
     """
 
     def wrapper(func: t.Callable[t.Concatenate[t.Any, P], R]) -> APIMethod[P, R]:
@@ -95,6 +108,10 @@ def api(
             "batch_dim": batch_dim,
             "max_batch_size": max_batch_size,
             "max_latency_ms": max_latency_ms,
+            "max_batch_wait_ms": max_batch_wait_ms,
+            "queue_policy": queue_policy,
+            "queue_timeout_ms": queue_timeout_ms,
+            "max_queue_items": max_queue_items,
         }
         if route is not None:
             params["route"] = route
@@ -156,6 +173,10 @@ def task(
     batch_dim: int | tuple[int, int] = ...,
     max_batch_size: int = ...,
     max_latency_ms: int = ...,
+    max_batch_wait_ms: float | None = ...,
+    queue_policy: QueuePolicy = ...,
+    queue_timeout_ms: float | None = ...,
+    max_queue_items: int | None = ...,
 ) -> t.Callable[[t.Callable[t.Concatenate[t.Any, P], R]], APIMethod[P, R]]: ...
 
 
@@ -170,6 +191,10 @@ def task(
     batch_dim: int | tuple[int, int] = 0,
     max_batch_size: int = 100,
     max_latency_ms: int = 60000,
+    max_batch_wait_ms: float | None = None,
+    queue_policy: QueuePolicy = "legacy",
+    queue_timeout_ms: float | None = None,
+    max_queue_items: int | None = None,
 ) -> (
     APIMethod[P, R]
     | t.Callable[[t.Callable[t.Concatenate[t.Any, P], R]], APIMethod[P, R]]
@@ -186,7 +211,11 @@ def task(
         batchable: Whether the API is batchable.
         batch_dim: The batch dimension of the API.
         max_batch_size: The maximum batch size of the API.
-        max_latency_ms: The maximum latency of the API.
+        max_latency_ms: Latency budget used by the adaptive dispatcher and legacy rejection policy.
+        max_batch_wait_ms: Fixed accumulation window in milliseconds. None uses adaptive batching.
+        queue_policy: Whether to use legacy latency-based rejection or wait for execution.
+        queue_timeout_ms: Optional actual queue timeout in milliseconds, supported with "wait".
+        max_queue_items: Maximum number of waiting batch elements, required with "wait".
     """
 
     def wrapper(func: t.Callable[t.Concatenate[t.Any, P], R]) -> APIMethod[P, R]:
@@ -197,6 +226,10 @@ def task(
             "batch_dim": batch_dim,
             "max_batch_size": max_batch_size,
             "max_latency_ms": max_latency_ms,
+            "max_batch_wait_ms": max_batch_wait_ms,
+            "queue_policy": queue_policy,
+            "queue_timeout_ms": queue_timeout_ms,
+            "max_queue_items": max_queue_items,
         }
         if route is not None:
             params["route"] = route

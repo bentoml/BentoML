@@ -48,10 +48,10 @@ class TokenBucket:
 
     def __init__(self, init_amount: int = 0):
         self._amount = init_amount
-        self._last_consume_time = time.time()
+        self._last_consume_time = time.monotonic()
 
     def consume(self, take_amount: int, avg_rate: float, burst_size: int):
-        now = time.time()
+        now = time.monotonic()
         inc = (now - self._last_consume_time) * avg_rate
         current_amount = min(inc + self._amount, burst_size)
         if take_amount > current_amount:

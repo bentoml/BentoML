@@ -8,6 +8,8 @@ import typing as t
 import attrs
 import pydantic
 
+from bentoml._internal.marshal.config import QueuePolicy
+from bentoml._internal.marshal.config import validate_batching_options
 from bentoml._internal.service.openapi import SUCCESS_DESCRIPTION
 from bentoml._internal.service.openapi.specification import Encoding
 from bentoml._internal.service.openapi.specification import MediaType
@@ -67,6 +69,10 @@ class APIMethod(t.Generic[P, R]):
     doc: str | None = attrs.field(init=False)
     ctx_param: str | None = attrs.field(init=False)
     is_task: bool = False
+    max_batch_wait_ms: float | None = None
+    queue_policy: QueuePolicy = "legacy"
+    queue_timeout_ms: float | None = None
+    max_queue_items: int | None = None
 
     @doc.default
     def default_doc(self) -> str | None:
@@ -132,6 +138,13 @@ class APIMethod(t.Generic[P, R]):
         return IODescriptor.from_output(self.func)
 
     def __attrs_post_init__(self) -> None:
+        validate_batching_options(
+            batchable=self.batchable,
+            max_batch_wait_ms=self.max_batch_wait_ms,
+            queue_policy=self.queue_policy,
+            queue_timeout_ms=self.queue_timeout_ms,
+            max_queue_items=self.max_queue_items,
+        )
         if self.is_stream and not self.output_spec.media_type:
             self.output_spec.media_type = DEFAULT_STREAM_MEDIA_TYPE
 
@@ -194,6 +207,17 @@ class APIMethod(t.Generic[P, R]):
                 "route": self.route,
                 "description": self.__doc__,
                 "batchable": self.batchable,
+                "batching": {
+                    "batch_dim": self.batch_dim,
+                    "max_batch_size": self.max_batch_size,
+                    "max_latency_ms": self.max_latency_ms,
+                    "max_batch_wait_ms": self.max_batch_wait_ms,
+                    "queue_policy": self.queue_policy,
+                    "queue_timeout_ms": self.queue_timeout_ms,
+                    "max_queue_items": self.max_queue_items,
+                }
+                if self.batchable
+                else None,
                 "input": _flatten_model_schema(self.input_spec),
                 "output": output,
                 "is_task": self.is_task,

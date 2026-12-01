@@ -3,6 +3,7 @@ from __future__ import annotations
 import abc
 import functools
 import io
+import json
 import mimetypes
 import pathlib
 import typing as t
@@ -14,15 +15,29 @@ import httpx
 from _bentoml_sdk import IODescriptor
 from _bentoml_sdk.typing_utils import is_image_type
 from bentoml._internal.utils.uri import is_http_url
+from bentoml.exceptions import BatchQueueFull
+from bentoml.exceptions import BatchQueueTimeout
 from bentoml.exceptions import BentoMLException
 
 T = t.TypeVar("T")
 
 
 def map_exception(resp: httpx.Response) -> BentoMLException:
-    status = HTTPStatus(resp.status_code)
+    return decode_error_response(HTTPStatus(resp.status_code), resp.text)
+
+
+def decode_error_response(status: HTTPStatus, body: str) -> BentoMLException:
+    if status in (BatchQueueFull.status, BatchQueueTimeout.status):
+        try:
+            detail = json.loads(body)
+        except ValueError:
+            detail = None
+        if isinstance(detail, dict) and isinstance(detail.get("error"), str):
+            for error in (BatchQueueFull, BatchQueueTimeout):
+                if status == error.status and detail.get("code") == error.reason:
+                    return error(detail["error"])
     exc = BentoMLException.error_mapping.get(status, BentoMLException)
-    return exc(resp.text, error_code=status)
+    return exc(body, error_code=status)
 
 
 @attrs.define(slots=True)

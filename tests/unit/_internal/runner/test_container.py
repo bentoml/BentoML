@@ -109,3 +109,59 @@ def test_pandas_container(batch_dim_exc: t.Type[Exception], wrong_batch_dim: int
         c.PandasDataFrameContainer.batch_to_batches(
             batch, indices, batch_dim=wrong_batch_dim
         )
+
+    with pytest.raises(batch_dim_exc):
+        c.PandasDataFrameContainer.get_batch_size(df1, batch_dim=wrong_batch_dim)
+
+
+def test_pandas_container_get_batch_size():
+    df = pd.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
+    series = pd.Series({"a": 1, "b": 4})
+
+    df_batch_size = c.PandasDataFrameContainer.get_batch_size(df, batch_dim=0)
+    assert df_batch_size == 3
+    assert isinstance(df_batch_size, int)
+    assert (
+        c.AutoContainer.get_batch_size(df, batch_dim=0)
+        == c.PandasDataFrameContainer.to_payload(df, batch_dim=0).batch_size
+        == 3
+    )
+
+    series_batch_size = c.PandasDataFrameContainer.get_batch_size(series, batch_dim=0)
+    assert series_batch_size == 1
+    assert isinstance(series_batch_size, int)
+    assert (
+        series_batch_size
+        == c.PandasDataFrameContainer.to_payload(series, batch_dim=0).batch_size
+    )
+
+
+def test_pandas_container_get_batch_size_with_cork_dispatcher():
+    import asyncio
+    import functools
+
+    from bentoml._internal.marshal.dispatcher import CorkDispatcher
+
+    df = pd.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
+
+    async def _run() -> pd.DataFrame:
+        def _fallback():
+            raise AssertionError("dispatcher unexpectedly triggered fallback")
+
+        dispatcher = CorkDispatcher(
+            max_latency_in_ms=100,
+            max_batch_size=10,
+            fallback=_fallback,
+            get_batch_size=functools.partial(
+                c.AutoContainer.get_batch_size, batch_dim=0
+            ),
+        )
+
+        async def _callback(batches: list[pd.DataFrame]) -> list[pd.DataFrame]:
+            return batches
+
+        wrapped = dispatcher(_callback)
+        return await asyncio.wait_for(wrapped(df), timeout=2.0)
+
+    result = asyncio.run(_run())
+    assert result.equals(df)

@@ -402,10 +402,14 @@ class PandasDataFrameContainer(
     def get_batch_size(
         cls, batch: ext.PdDataFrame | ext.PdSeries, batch_dim: int
     ) -> int:
+        import pandas as pd
+
         assert batch_dim == 0, (
             "PandasDataFrameContainer does not support batch_dim other than 0"
         )
-        return batch.shape
+        if isinstance(batch, pd.Series):
+            return 1
+        return batch.shape[0]
 
     @classmethod
     def from_payload(

@@ -452,7 +452,7 @@ class AsyncClient(AbstractClient):
         has_file = any(
             schema.get("type") == "file"
             or schema.get("type") == "array"
-            and schema["items"].get("type") == "file"
+            and schema.get("items", {}).get("type") == "file"
             for schema in endpoint.input["properties"].values()
         )
         if has_file:
@@ -472,7 +472,7 @@ class AsyncClient(AbstractClient):
                 return k in model.multipart_fields
             if (f := endpoint.input["properties"].get(k, {})).get("type") == "file":
                 return True
-            if f.get("type") == "array" and f["items"].get("type") == "file":
+            if f.get("type") == "array" and f.get("items", {}).get("type") == "file":
                 return True
             return False
 

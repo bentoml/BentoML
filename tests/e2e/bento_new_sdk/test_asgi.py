@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pydantic
+import pytest
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
@@ -92,6 +93,21 @@ def test_service_root_input(tmp_path: Path):
 
         assert resp.status_code == 200
         assert resp.text == "root-hello"
+
+
+@pytest.mark.parametrize(
+    ("route", "content_type", "expected"),
+    [
+        ("/get", "text/plain", "root-"),
+        ("/read", "application/octet-stream", ""),
+    ],
+)
+def test_service_empty_raw_root_input(route: str, content_type: str, expected: str):
+    with TestClient(app=RootInput.to_asgi()) as client:
+        resp = client.post(route, content=b"", headers={"Content-Type": content_type})
+
+        assert resp.status_code == 200
+        assert resp.text == expected
 
 
 app = FastAPI()

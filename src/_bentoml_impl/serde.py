@@ -184,7 +184,15 @@ class JSONSerde(GenericSerde, Serde):
         return self.deserialize_model(Payload((body,), metadata=request.headers), cls)
 
     def deserialize_model(self, payload: Payload, cls: type[T]) -> T:
-        return cls.model_validate_json(b"".join(payload.data) or b"{}")
+        from _bentoml_sdk.io_models import IORootModel
+
+        body = b"".join(payload.data)
+        if not body and (
+            not issubclass(cls, IORootModel)
+            or cls.model_json_schema().get("type") not in ("string", "file")
+        ):
+            body = b"{}"
+        return cls.model_validate_json(body)
 
     def serialize_value(self, obj: t.Any) -> Payload:
         return Payload((json.dumps(obj).encode("utf-8"),))

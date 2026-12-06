@@ -8,10 +8,12 @@ import os
 import random
 import typing as t
 
+from opentelemetry._logs import SeverityNumber
+
 # NOTE: AFAIK, they move this function from opentelemetry.sdk.logs to opentelemetry._logs
 from opentelemetry._logs import set_logger_provider
+from opentelemetry.context import get_current
 from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs import LoggingHandler
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.environment_variables import OTEL_EXPORTER_OTLP_CERTIFICATE
 from opentelemetry.sdk.environment_variables import OTEL_EXPORTER_OTLP_COMPRESSION
@@ -27,6 +29,11 @@ from ..context import trace_context
 from .base import MonitorBase
 
 try:
+    from opentelemetry.sdk._logs import LoggingHandler
+except ImportError:  # opentelemetry-sdk >= 1.46 removed it
+    LoggingHandler = None  # type: ignore
+
+try:
     from opentelemetry.exporter.otlp.proto.grpc._log_exporter import (
         OTLPLogExporter as OTLPGrpcLogExporter,
     )
@@ -40,6 +47,37 @@ except ImportError:
 
 if t.TYPE_CHECKING:
     from ..types import JSONSerializable
+
+
+class _DataRowHandler(logging.Handler):
+    """
+    Export each monitoring row as one log record whose body is the row itself.
+
+    opentelemetry-sdk 1.46 removed ``LoggingHandler``. The handler that replaces it
+    in opentelemetry-instrumentation-logging formats every message as a string, so
+    rows would reach the collector as their ``repr`` instead of as a map.
+    """
+
+    def __init__(self, logger_provider: LoggerProvider) -> None:
+        super().__init__()
+        # Only used on SDKs whose Logger.emit() takes keyword arguments; the
+        # locked SDK's stubs don't, so don't type-check the call against them.
+        self._logger: t.Any = logger_provider.get_logger("bentoml_monitor_data")
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self._logger.emit(
+            timestamp=int(record.created * 1e9),
+            context=get_current(),
+            # OTLPMonitor.export_data logs every row with .info()
+            severity_number=SeverityNumber.INFO,
+            severity_text="INFO",
+            body=record.msg,
+            attributes={
+                "code.file.path": record.pathname,
+                "code.function.name": record.funcName,
+                "code.line.number": record.lineno,
+            },
+        )
 
 
 class OTLPMonitor(MonitorBase["JSONSerializable"]):
@@ -200,9 +238,13 @@ class OTLPMonitor(MonitorBase["JSONSerializable"]):
             raise ValueError(f"Invalid protocol: {self.protocol}")
 
         self.logger_provider.add_log_record_processor(BatchLogRecordProcessor(exporter))
-        handler = LoggingHandler(
-            level=logging.NOTSET, logger_provider=self.logger_provider
-        )
+        handler: logging.Handler
+        if LoggingHandler is not None:
+            handler = LoggingHandler(
+                level=logging.NOTSET, logger_provider=self.logger_provider
+            )
+        else:
+            handler = _DataRowHandler(self.logger_provider)
         logging.config.dictConfig(
             {
                 "version": 1,

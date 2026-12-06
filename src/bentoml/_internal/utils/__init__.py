@@ -9,6 +9,7 @@ import os
 import random
 import re
 import socket
+import sys
 import typing as t
 import warnings
 from datetime import date
@@ -355,11 +356,17 @@ def get_original_func(obj: t.Callable[..., t.Any]) -> t.Callable[..., t.Any]:
     return obj
 
 
+def iscoroutinefunction(obj: t.Any) -> bool:
+    if sys.version_info >= (3, 14):
+        return inspect.iscoroutinefunction(obj)
+    return asyncio.iscoroutinefunction(obj)
+
+
 def is_async_callable(obj: t.Any) -> t.TypeGuard[t.Callable[..., t.Awaitable[t.Any]]]:
     obj = get_original_func(obj)
 
-    return asyncio.iscoroutinefunction(obj) or (
-        callable(obj) and asyncio.iscoroutinefunction(obj.__call__)
+    return iscoroutinefunction(obj) or (
+        callable(obj) and iscoroutinefunction(obj.__call__)
     )
 
 

@@ -8,6 +8,7 @@ import typing as t
 
 from _bentoml_impl.client.base import ClientEndpoint
 from _bentoml_sdk import Service
+from bentoml._internal.utils import iscoroutinefunction
 from bentoml.exceptions import BentoMLException
 
 from .http import AbstractClient
@@ -105,10 +106,9 @@ class RemoteProxy(AbstractClient, t.Generic[T]):
         while isinstance(original_func, functools.partial):
             original_func = original_func.func
         is_async_func = (
-            asyncio.iscoroutinefunction(original_func)
+            iscoroutinefunction(original_func)
             or (
-                callable(original_func)
-                and asyncio.iscoroutinefunction(original_func.__call__)  # type: ignore
+                callable(original_func) and iscoroutinefunction(original_func.__call__)  # type: ignore
             )
             or inspect.isasyncgenfunction(original_func)
         )
@@ -129,10 +129,9 @@ class RemoteProxy(AbstractClient, t.Generic[T]):
         while isinstance(original_func, functools.partial):
             original_func = original_func.func
         is_async_func = (
-            asyncio.iscoroutinefunction(original_func)
+            iscoroutinefunction(original_func)
             or (
-                callable(original_func)
-                and asyncio.iscoroutinefunction(original_func.__call__)  # type: ignore
+                callable(original_func) and iscoroutinefunction(original_func.__call__)  # type: ignore
             )
             or inspect.isasyncgenfunction(original_func)
         )

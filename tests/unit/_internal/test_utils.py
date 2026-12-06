@@ -1,3 +1,5 @@
+import sys
+import warnings
 from datetime import date
 from datetime import datetime
 from datetime import timedelta
@@ -127,3 +129,36 @@ def test_validate_metadata():
     inp = {"unsupported": None}  # type: ignore (testing bad types)
     with pytest.raises(ValueError):
         general.validate_metadata(inp)
+
+
+def test_is_async_callable():
+    async def coroutine_function():
+        pass
+
+    def function():
+        pass
+
+    class AsyncCallable:
+        async def __call__(self):
+            pass
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        assert general.is_async_callable(coroutine_function)
+        assert general.is_async_callable(AsyncCallable())
+        assert not general.is_async_callable(function)
+
+
+@pytest.mark.skipif(
+    sys.version_info >= (3, 12),
+    reason="asyncio's legacy _is_coroutine marker is only honored before 3.12",
+)
+def test_iscoroutinefunction_honors_legacy_marker():
+    import asyncio
+
+    def function():
+        pass
+
+    function._is_coroutine = asyncio.coroutines._is_coroutine  # type: ignore
+
+    assert general.iscoroutinefunction(function)

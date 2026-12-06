@@ -8,6 +8,7 @@ from simple_di import Provide
 from simple_di import inject
 
 from bentoml._internal.configuration.containers import BentoMLContainer
+from bentoml._internal.utils import iscoroutinefunction
 from bentoml.exceptions import BentoMLException
 
 from .factory import Service
@@ -112,7 +113,7 @@ class Dependency(t.Generic[T]):
             return
 
         remote_proxy = t.cast("RemoteProxy[t.Any]", self._resolved)
-        if asyncio.iscoroutinefunction(getattr(remote_proxy, "close", None)):
+        if iscoroutinefunction(getattr(remote_proxy, "close", None)):
             await remote_proxy.close()
         self._resolved = None
 

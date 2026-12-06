@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import functools
 import inspect
 import io
@@ -24,6 +23,7 @@ from multidict import CIMultiDict
 from _bentoml_sdk.service.config import ServiceConfig
 from bentoml import __version__
 from bentoml._internal.io_descriptors.base import IODescriptor
+from bentoml._internal.utils import iscoroutinefunction
 from bentoml._internal.utils.uri import uri_to_path
 from bentoml.exceptions import BentoMLException
 from bentoml.exceptions import NotFound
@@ -748,10 +748,9 @@ class RemoteProxy(AbstractClient, t.Generic[T]):
         while isinstance(original_func, functools.partial):
             original_func = original_func.func
         is_async_func = (
-            asyncio.iscoroutinefunction(original_func)
+            iscoroutinefunction(original_func)
             or (
-                callable(original_func)
-                and asyncio.iscoroutinefunction(original_func.__call__)  # type: ignore
+                callable(original_func) and iscoroutinefunction(original_func.__call__)  # type: ignore
             )
             or inspect.isasyncgenfunction(original_func)
         )
@@ -772,10 +771,9 @@ class RemoteProxy(AbstractClient, t.Generic[T]):
         while isinstance(original_func, functools.partial):
             original_func = original_func.func
         is_async_func = (
-            asyncio.iscoroutinefunction(original_func)
+            iscoroutinefunction(original_func)
             or (
-                callable(original_func)
-                and asyncio.iscoroutinefunction(original_func.__call__)  # type: ignore
+                callable(original_func) and iscoroutinefunction(original_func.__call__)  # type: ignore
             )
             or inspect.isasyncgenfunction(original_func)
         )

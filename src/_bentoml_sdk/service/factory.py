@@ -26,6 +26,7 @@ from bentoml._internal.context import ServiceContext
 from bentoml._internal.models import Model as StoredModel
 from bentoml._internal.utils import deprecated
 from bentoml._internal.utils import dict_filter_none
+from bentoml._internal.utils import iscoroutinefunction
 from bentoml._internal.utils.uri import join_paths
 from bentoml.exceptions import BentoMLConfigException
 from bentoml.exceptions import BentoMLException
@@ -678,10 +679,9 @@ class _AsyncWrapper(_Wrapper):
         while hasattr(original_func, "func"):
             original_func = original_func.func
         is_async_func = (
-            asyncio.iscoroutinefunction(original_func)
+            iscoroutinefunction(original_func)
             or (
-                callable(original_func)
-                and asyncio.iscoroutinefunction(original_func.__call__)  # type: ignore
+                callable(original_func) and iscoroutinefunction(original_func.__call__)  # type: ignore
             )
             or inspect.isasyncgenfunction(original_func)
         )
@@ -720,10 +720,9 @@ class _SyncWrapper(_Wrapper):
         while hasattr(original_func, "func"):
             original_func = original_func.func
         is_async_func = (
-            asyncio.iscoroutinefunction(original_func)
+            iscoroutinefunction(original_func)
             or (
-                callable(original_func)
-                and asyncio.iscoroutinefunction(original_func.__call__)  # type: ignore
+                callable(original_func) and iscoroutinefunction(original_func.__call__)  # type: ignore
             )
             or inspect.isasyncgenfunction(original_func)
         )

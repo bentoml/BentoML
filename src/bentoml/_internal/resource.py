@@ -86,20 +86,28 @@ class CpuResource(Resource[float], resource_id="cpu"):
         - "1" -> 1.0
         - "10m" -> 0.01
         """
-        if not isinstance(spec, (int, float, str)):
+        if isinstance(spec, bool) or not isinstance(spec, (int, float, str)):
             raise TypeError("cpu must be int, float or str")
 
         if isinstance(spec, (int, float)):
-            return float(spec)
+            value = float(spec)
+        else:
+            milli_match = re.match("([0-9]+)m", spec)
+            if milli_match:
+                value = float(milli_match[1]) / 1000.0
+            else:
+                try:
+                    value = float(spec)
+                except ValueError:
+                    raise BentoMLConfigException(
+                        f"Invalid CPU resource limit '{spec}'. "
+                    )
 
-        milli_match = re.match("([0-9]+)m", spec)
-        if milli_match:
-            return float(milli_match[1]) / 1000.0
-
-        try:
-            return float(spec)
-        except ValueError:
+        # float() happily parses "nan"/"inf", and nan then slips through
+        # validate() because every comparison with it is False.
+        if not math.isfinite(value):
             raise BentoMLConfigException(f"Invalid CPU resource limit '{spec}'. ")
+        return value
 
     @classmethod
     def from_system(cls) -> float:
@@ -110,6 +118,8 @@ class CpuResource(Resource[float], resource_id="cpu"):
 
     @classmethod
     def validate(cls, val: float):
+        if not math.isfinite(val):
+            raise BentoMLConfigException(f"Invalid CPU resource limit '{val}'.")
         if val < 0:
             raise BentoMLConfigException(
                 f"Invalid negative CPU resource limit '{val}'."

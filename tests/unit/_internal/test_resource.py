@@ -62,6 +62,16 @@ def test_CpuResource():
     with pytest.raises(TypeError):
         CpuResource.from_spec((1, 2, 3))
 
+    # Non-finite values must not slip through: float() parses "nan"/"inf"
+    # and every comparison with nan is False, so validate() used to accept it.
+    for spec in ("nan", "inf", "-inf", float("nan"), float("inf")):
+        with pytest.raises(BentoMLConfigException):
+            CpuResource.from_spec(spec)
+    with pytest.raises(BentoMLConfigException):
+        CpuResource.validate(float("nan"))
+    with pytest.raises(TypeError):
+        CpuResource.from_spec(True)
+
 
 def test_NvidiaGpuResource():
     assert len(NvidiaGpuResource.from_system()) >= 0  # TODO: real from_system tests

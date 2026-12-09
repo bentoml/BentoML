@@ -132,6 +132,35 @@ class APIMethod(t.Generic[P, R]):
         return IODescriptor.from_output(self.func)
 
     def __attrs_post_init__(self) -> None:
+        # The configuration schema requires max_latency_ms > 0, and the batching
+        # code indexes batch_dim[0]/batch_dim[1] and compares against
+        # max_batch_size, so reject values that cannot work at serving time
+        # instead of failing obscurely on the first request.
+        if isinstance(self.max_batch_size, bool) or not isinstance(
+            self.max_batch_size, int
+        ):
+            raise ValueError(
+                f"'max_batch_size' must be an int greater than 1: {self.max_batch_size!r}"
+            )
+        if (
+            isinstance(self.max_latency_ms, bool)
+            or not isinstance(self.max_latency_ms, int)
+            or self.max_latency_ms <= 0
+        ):
+            raise ValueError(
+                f"'max_latency_ms' must be a positive int: {self.max_latency_ms!r}"
+            )
+        if (
+            not isinstance(self.batch_dim, tuple)
+            or len(self.batch_dim) != 2
+            or any(
+                isinstance(dim, bool) or not isinstance(dim, int)
+                for dim in self.batch_dim
+            )
+        ):
+            raise ValueError(
+                f"'batch_dim' must be an int or a tuple of two ints: {self.batch_dim!r}"
+            )
         if self.is_stream and not self.output_spec.media_type:
             self.output_spec.media_type = DEFAULT_STREAM_MEDIA_TYPE
 

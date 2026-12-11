@@ -56,7 +56,12 @@ def is_http_url(url: str) -> bool:
     return urlparse(url).scheme in {"http", "https"}
 
 
+import contextvars
+
 original_create_connection = None
+_safe_connect_proxies: contextvars.ContextVar[
+    tuple[tuple[str | None, int | None], ...] | None
+] = contextvars.ContextVar("_safe_connect_proxies", default=None)
 
 
 @contextlib.contextmanager
@@ -75,36 +80,40 @@ def make_safe_connect():
     if original_create_connection is None:
         original_create_connection = Loop.create_connection
 
+        @no_type_check
+        async def safe_create_connection(
+            self, protocol_factory, host=None, port=None, **kwargs
+        ):
+            proxies = _safe_connect_proxies.get()
+            if proxies is not None and host is not None and (host, port) not in proxies:
+                try:
+                    ip = ipaddress.ip_address(host)
+                except ValueError:
+                    raise socket.gaierror(f"Blocked invalid IP address {host}")
+                else:
+                    if not ip.is_global:
+                        raise socket.gaierror(f"Blocked non-global IP address {host}")
+            return await original_create_connection(
+                self, protocol_factory, host=host, port=port, **kwargs
+            )
+
+        Loop.create_connection = safe_create_connection
+
     # Do not check connections with proxy servers
-    proxies = [
+    proxies = tuple(
         (parsed.hostname, parsed.port)
         for parsed in map(urlparse, getproxies().values())
-    ]
+    )
 
-    @no_type_check
-    async def safe_create_connection(
-        self, protocol_factory, host=None, port=None, **kwargs
-    ):
-        if host is not None and (host, port) not in proxies:
-            try:
-                ip = ipaddress.ip_address(host)
-            except ValueError:
-                raise socket.gaierror(f"Blocked invalid IP address {host}")
-            else:
-                if ip.is_private or ip.is_loopback or ip.is_link_local:
-                    raise socket.gaierror(f"Blocked private IP address {host}")
-        return await original_create_connection(
-            self, protocol_factory, host=host, port=port, **kwargs
-        )
-
-    Loop.create_connection = safe_create_connection
+    token = _safe_connect_proxies.set(proxies)
     try:
         yield
     except httpx.ConnectError as e:
         if "All connection attempts failed" in str(e):
             raise BadInput("Connection blocked due to insecure input URL") from e
+        raise
     finally:
-        Loop.create_connection = original_create_connection
+        _safe_connect_proxies.reset(token)
 
 
 def join_paths(*paths: str) -> str:

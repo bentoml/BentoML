@@ -13,7 +13,14 @@ if t.TYPE_CHECKING:
 LITERAL_TYPES: set[type] = {Literal}
 if hasattr(t, "Literal"):
     LITERAL_TYPES.add(t.Literal)
-LIST_TYPES: set[type] = {list, t.List, t.Sequence, t.MutableSequence}
+LIST_TYPES: set[type] = {
+    list,
+    t.List,
+    t.Sequence,
+    t.MutableSequence,
+    collections.abc.Sequence,
+    collections.abc.MutableSequence,
+}
 TUPLE_TYPES: set[type] = {tuple, t.Tuple}
 SYNC_ITERATOR_TYPES: set[type] = {
     t.Iterator,
@@ -48,7 +55,9 @@ def is_literal_type(typ_: t.Any) -> bool:
 
 def is_list_type(typ_: t.Any) -> bool:
     origin = get_origin(typ_)
-    return issubclass(origin, list) or origin in LIST_TYPES
+    return (
+        isinstance(origin, type) and issubclass(origin, list)
+    ) or origin in LIST_TYPES
 
 
 def is_tuple_type(typ_: t.Any) -> bool:

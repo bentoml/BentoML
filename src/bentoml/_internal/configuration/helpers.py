@@ -170,7 +170,7 @@ def is_valid_ip_address(addr: str) -> bool:
         return False
 
 
-_ENV_VAR_PATTERN = r"\$\{(?P<name>.+?)(?:\:-(?P<default>.+?))?\}"
+_ENV_VAR_PATTERN = r"\$\{(?P<name>[^}:]+)(?:\:-(?P<default>[^}]*))?\}"
 
 
 def expand_env_var(value: t.Any) -> str:
@@ -180,16 +180,26 @@ def expand_env_var(value: t.Any) -> str:
     def _replace_env(match: t.Match[str]) -> str:
         name = match.group("name")
         default = match.group("default")
-        return os.getenv(name, default or "")
+        val = os.getenv(name)
+        return val if val else (default or "")
 
     return re.sub(_ENV_VAR_PATTERN, _replace_env, value)
+
+
+def _expand_env_var_value(v: t.Any) -> t.Any:
+    if isinstance(v, t.MutableMapping):
+        expand_env_var_in_values(v)
+        return v
+    if isinstance(v, str):
+        return expand_env_var(v)
+    if isinstance(v, t.Sequence) and not isinstance(v, (bytes, bytearray)):
+        return [_expand_env_var_value(i) for i in v]
+    return v
 
 
 def expand_env_var_in_values(d: t.MutableMapping[str, t.Any]) -> None:
     for k, v in d.items():
         if isinstance(v, t.MutableMapping):
             expand_env_var_in_values(v)
-        elif isinstance(v, str):
-            d[k] = expand_env_var(v)
-        elif isinstance(v, t.Sequence):
-            d[k] = [expand_env_var(i) for i in v]
+        else:
+            d[k] = _expand_env_var_value(v)

@@ -42,10 +42,11 @@ def health() -> bool:
                 [client, "machine", "info", "--format", "{{json .Host.MachineState}}"]
             )
             .decode("utf-8")
-            .strip("\n&#34;")  # strip quotation marks from JSON format.
+            .strip()
+            .strip('"')
             .lower()
         )
-        return output == '"running"'
+        return output == "running"
     else:
         return True
 

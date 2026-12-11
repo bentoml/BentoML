@@ -180,3 +180,41 @@ def test_expand_env_in_values(monkeypatch: pytest.MonkeyPatch):
                 "bar-list": ["bar-item1", "bar-item2"],
             },
         }
+
+
+def test_expand_env_var_empty_default_and_empty_value(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from bentoml._internal.configuration.helpers import expand_env_var
+
+    monkeypatch.setenv("SET_VAR", "hello")
+    monkeypatch.setenv("EMPTY_VAR", "")
+    monkeypatch.delenv("UNSET_VAR", raising=False)
+
+    assert expand_env_var("${SET_VAR:-}") == "hello"
+    assert expand_env_var("${UNSET_VAR:-}") == ""
+    assert expand_env_var("${EMPTY_VAR:-fallback}") == "fallback"
+    assert expand_env_var("${SET_VAR:-fallback}") == "hello"
+    assert expand_env_var("${SET_VAR} and ${UNSET_VAR:-baz}") == "hello and baz"
+
+
+def test_expand_env_in_values_nested_structures_and_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("ENDPOINT", "https://example.com")
+    monkeypatch.setenv("TAG", "v1")
+    data = {
+        "items": [
+            {"url": "${ENDPOINT}", "tags": ["${TAG}", "${MISSING:-default}"]},
+            ["${TAG}"],
+        ],
+        "raw": b"keep-bytes",
+    }
+    expand_env_var_in_values(data)
+    assert data == {
+        "items": [
+            {"url": "https://example.com", "tags": ["v1", "default"]},
+            ["v1"],
+        ],
+        "raw": b"keep-bytes",
+    }

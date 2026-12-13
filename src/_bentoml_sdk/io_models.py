@@ -374,13 +374,14 @@ class IODescriptor(IOMixin, BaseModel):
                 raise TypeError(
                     "When positional-only argument is used, no other parameters can be specified"
                 )
+            default = param.default
             if param.kind == param.VAR_KEYWORD:
                 name = KWARGS
                 annotation = t.Dict[str, t.Any]
+                default = Field(default_factory=dict)
             elif param.kind == param.VAR_POSITIONAL:
                 name = ARGS
                 annotation = t.List[annotation]
-            default = param.default
             if default is param.empty:
                 default = Field()
             fields[name] = (annotation, default)

@@ -71,6 +71,28 @@ def test_service_instantiate():
     ]
 
 
+@pytest.mark.parametrize(
+    ("body", "greeting"),
+    [
+        ({"name": "world"}, "Hello"),
+        ({"name": "world", "kwargs": {}}, "Hello"),
+        ({"name": "world", "kwargs": {"greeting": "Hi"}}, "Hi"),
+    ],
+)
+def test_api_accepts_omitted_keyword_arguments(body: dict[str, object], greeting: str):
+    @bentoml.service(metrics={"enabled": False})
+    class GreetingService:
+        @bentoml.api
+        def greet(self, name: str, **options: str) -> dict[str, str]:
+            return {"text": f"{options.get('greeting', 'Hello')}, {name}!"}
+
+    with TestClient(app=GreetingService.to_asgi()) as client:
+        response = client.post("/greet", json=body)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"text": f"{greeting}, world!"}
+
+
 @pytest.mark.asyncio
 async def test_service_instantiate_to_async():
     @bentoml.service

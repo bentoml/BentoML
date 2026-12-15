@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from _bentoml_sdk.decorators import api, on_deployment, on_shutdown, on_startup
+from _bentoml_sdk.decorators import api
+from _bentoml_sdk.decorators import on_deployment
+from _bentoml_sdk.decorators import on_shutdown
+from _bentoml_sdk.decorators import on_startup
 from _bentoml_sdk.method import APIMethod
 
 

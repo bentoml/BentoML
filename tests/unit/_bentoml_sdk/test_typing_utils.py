@@ -7,17 +7,15 @@ import typing as t
 import pytest
 from typing_extensions import Literal as ExtLiteral
 
-from _bentoml_sdk.typing_utils import (
-    get_args,
-    get_origin,
-    is_file_like,
-    is_image_type,
-    is_iterator_type,
-    is_list_type,
-    is_literal_type,
-    is_tuple_type,
-    is_union_type,
-)
+from _bentoml_sdk.typing_utils import get_args
+from _bentoml_sdk.typing_utils import get_origin
+from _bentoml_sdk.typing_utils import is_file_like
+from _bentoml_sdk.typing_utils import is_image_type
+from _bentoml_sdk.typing_utils import is_iterator_type
+from _bentoml_sdk.typing_utils import is_list_type
+from _bentoml_sdk.typing_utils import is_literal_type
+from _bentoml_sdk.typing_utils import is_tuple_type
+from _bentoml_sdk.typing_utils import is_union_type
 
 
 class _CustomList(list):

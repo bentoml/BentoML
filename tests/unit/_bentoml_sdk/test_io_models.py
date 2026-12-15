@@ -4,7 +4,8 @@ import pathlib
 
 import pytest
 
-from _bentoml_sdk.io_models import IterableResponse, is_file_type
+from _bentoml_sdk.io_models import IterableResponse
+from _bentoml_sdk.io_models import is_file_type
 
 
 def test_is_file_type():
@@ -30,6 +31,14 @@ async def test_iterable_response_streams_chunks():
 
     assert sent[0]["type"] == "http.response.start"
     assert sent[0]["status"] == 200
-    assert sent[1] == {"type": "http.response.body", "body": b"hello ", "more_body": True}
-    assert sent[2] == {"type": "http.response.body", "body": b"world", "more_body": True}
+    assert sent[1] == {
+        "type": "http.response.body",
+        "body": b"hello ",
+        "more_body": True,
+    }
+    assert sent[2] == {
+        "type": "http.response.body",
+        "body": b"world",
+        "more_body": True,
+    }
     assert sent[3] == {"type": "http.response.body", "body": b"", "more_body": False}

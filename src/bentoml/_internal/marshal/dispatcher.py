@@ -108,6 +108,17 @@ class Job(t.Generic[T_IN, T_OUT]):
     dispatch_time: float = 0
 
 
+def _default_get_batch_size(data: t.Any) -> int:
+    if (
+        hasattr(data, "args")
+        and hasattr(data, "kwargs")
+        and not data.args
+        and not data.kwargs
+    ):
+        return 1
+    return data.sample.batch_size
+
+
 class CorkDispatcher(t.Generic[T_IN, T_OUT]):
     """
     A decorator that:
@@ -127,7 +138,7 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
         *,
         shared_sema: t.Optional[NonBlockSema] = None,
         fallback: t.Callable[[], T_OUT],
-        get_batch_size: t.Callable[[T_IN], int] = lambda x: x.sample.batch_size,
+        get_batch_size: t.Callable[[T_IN], int] = _default_get_batch_size,
         batch_dim: tuple[int, int] = (0, 0),
     ) -> None:
         ...

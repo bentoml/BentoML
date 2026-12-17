@@ -104,7 +104,7 @@ class BentoMLConfiguration:
             override_config_map = {
                 k: yaml.safe_load(v)
                 for k, v in [
-                    split_with_quotes(line, sep="=", quote='"')
+                    split_with_quotes(line, sep="=", quote='"', maxsplit=1)
                     for line in lines
                     if line.strip()
                 ]

@@ -44,6 +44,19 @@ def test_containers_from_envvar(
     assert config["api_server"]["http"]["port"] == 5000
 
 
+@pytest.mark.usefixtures("container_from_envvar")
+def test_containers_from_envvar_value_with_equals(
+    container_from_envvar: t.Callable[[str], ConfigDictType],
+):
+    # Only the first "=" separates key and value; "=" inside an unquoted
+    # value (e.g. base64 padding in a token) must be preserved instead of
+    # crashing config loading with "too many values to unpack".
+    envvar = "api_server.ssl.keyfile_password=abc==def api_server.http.port=5000"
+    config = container_from_envvar(envvar)
+    assert config["api_server"]["ssl"]["keyfile_password"] == "abc==def"
+    assert config["api_server"]["http"]["port"] == 5000
+
+
 @pytest.mark.parametrize("version", [None, 1])
 @pytest.mark.usefixtures("container_from_file")
 def test_bentoml_configuration_runner_override(

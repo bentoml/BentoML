@@ -130,11 +130,16 @@ def split_with_quotes(
     sep: str = ",",
     quote: str = '"',
     use_regex: bool = False,
+    maxsplit: int = -1,
 ) -> list[str]:
     """
     Split a string with quotes, e.g.:
     >>> split_with_quotes('a,b,"c,d",e')
     ['a', 'b', 'c,d', 'e']
+
+    ``maxsplit`` limits the number of splits, like ``str.split``: once it is
+    reached, the remainder of the string (separators included) is returned
+    as the final part.
     """
     if use_regex:
         assert "(" not in sep and ")" not in sep, (
@@ -157,6 +162,9 @@ def split_with_quotes(
             parts.append("".join(filter(None, raw_parts[part_begin : i + 2])))
             continue
         if raw_parts[i + 2] is not None:
+            if 0 <= maxsplit <= len(parts):
+                parts.append("".join(filter(None, raw_parts[part_begin:])))
+                return parts
             parts.append("".join(filter(None, raw_parts[part_begin : i + 2])))
             part_begin = i + 3
             continue

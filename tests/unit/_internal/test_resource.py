@@ -72,6 +72,12 @@ def test_CpuResource():
     with pytest.raises(TypeError):
         CpuResource.from_spec(True)
 
+    # Trailing junk after the millicore suffix must not parse as millicores:
+    # "100ms"/"100m0" used to match the "100m" prefix and return 0.1.
+    for spec in ("100ms", "100m0"):
+        with pytest.raises(BentoMLConfigException):
+            CpuResource.from_spec(spec)
+
 
 def test_NvidiaGpuResource():
     assert len(NvidiaGpuResource.from_system()) >= 0  # TODO: real from_system tests

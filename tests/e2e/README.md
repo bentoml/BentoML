@@ -51,6 +51,8 @@ if __name__ == "__main__":
 ```python
 # pylint: disable=unused-argument
 from __future__ import annotations
+import subprocess
+import sys
 
 import typing as t
 from typing import TYPE_CHECKING

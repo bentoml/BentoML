@@ -25,7 +25,7 @@ CONFIG_FILE = "config.json"
 DEFAULT_HF_ENDPOINT = "https://huggingface.co"
 
 
-@attrs.define(unsafe_hash=True)
+@attrs.define
 class HuggingFaceModel(Model[str]):
     """A model reference to a Hugging Face model.
 
@@ -154,6 +154,17 @@ class HuggingFaceModel(Model[str]):
                 context=context.to_dict(),
                 options={},
             ),
+        )
+
+    def __hash__(self) -> int:
+        return hash(
+            (
+                self.model_id,
+                self.revision,
+                self.endpoint,
+                tuple(self.include) if self.include is not None else None,
+                tuple(self.exclude) if self.exclude is not None else None,
+            )
         )
 
     def __str__(self) -> str:

@@ -42,3 +42,28 @@ def test_cork_dispatcher_default_get_batch_size_zero_args():
         fallback=lambda: None,
     )
     assert dispatcher.get_batch_size(Params()) == 1
+
+
+def test_cork_dispatcher_does_not_coalesce_zero_arg_requests():
+    import asyncio
+
+    from bentoml._internal.marshal.dispatcher import Job
+
+    dispatcher = CorkDispatcher(
+        max_latency_in_ms=100,
+        max_batch_size=4,
+        fallback=lambda: None,
+    )
+    loop = asyncio.new_event_loop()
+    try:
+        j1 = Job(0.0, Params(), loop.create_future())
+        j2 = Job(0.0, Params(), loop.create_future())
+        dispatcher._queue.extend([j1, j2])
+
+        batch1 = list(dispatcher._get_inputs())
+        assert batch1 == [j1]
+
+        batch2 = list(dispatcher._get_inputs())
+        assert batch2 == [j2]
+    finally:
+        loop.close()

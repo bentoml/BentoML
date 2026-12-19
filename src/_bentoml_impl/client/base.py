@@ -103,6 +103,19 @@ class AbstractClient(abc.ABC):
         return self.call("__call__", *args, **kwargs)
 
 
+def _is_animated(image: t.Any) -> bool:
+    loaded_gif = image.format == "GIF" and getattr(image, "fp", None) is None
+    try:
+        return getattr(image, "is_animated", False)
+    except ValueError:
+        if not loaded_gif:
+            raise
+        # A lazy GIF probe can put a closed stream back on a loaded image.
+        # Restore its original state so its pixels remain usable on later calls.
+        image.fp = None
+        return False
+
+
 def _save_animation(image: t.Any, stream: io.BytesIO) -> None:
     frame = image.tell()
     try:
@@ -133,15 +146,7 @@ class ClientFileManager:
         if isinstance(value, str) and not is_http_url(value):
             value = pathlib.Path(value)
         if is_image_type(type(value)):
-            try:
-                animated = getattr(value, "is_animated", False)
-            except ValueError:
-                # Pillow probes GIF frames lazily, even after a still image was
-                # loaded and the caller closed its file.
-                if value.format != "GIF" or not getattr(value.fp, "closed", False):
-                    raise
-                animated = False
-            if animated:
+            if _is_animated(value):
                 fp = io.BytesIO()
                 self._opened_files.append(fp)
                 _save_animation(value, fp)

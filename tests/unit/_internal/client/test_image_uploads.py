@@ -218,17 +218,26 @@ async def test_async_client_uploads_image(
         assert await client.inspect_image(image=image) == expected
 
 
+@pytest.mark.parametrize("open_file", [True, False])
 def test_upload_loaded_gif_after_source_closed(
-    image_service_url: str, tmp_path: Path
+    image_service_url: str, tmp_path: Path, open_file: bool
 ) -> None:
     path = tmp_path / "still.gif"
     with Image.new("RGB", (2, 3), "red") as original:
         original.save(path)
-    with path.open("rb") as source:
-        image = Image.open(source)
-        image.load()
-    with image, bentoml.SyncHTTPClient(image_service_url, token="") as client:
-        assert client.inspect_image(image=image)["pixels"] == [[255, 0, 0]]
+    if open_file:
+        with path.open("rb") as source:
+            image = Image.open(source)
+            image.load()
+    else:
+        with Image.open(path) as image:
+            image.load()
+    with (
+        contextlib.closing(image),
+        bentoml.SyncHTTPClient(image_service_url, token="") as client,
+    ):
+        for _ in range(2):
+            assert client.inspect_image(image=image)["pixels"] == [[255, 0, 0]]
 
 
 def test_sync_client_submits_image(image_service_url: str) -> None:

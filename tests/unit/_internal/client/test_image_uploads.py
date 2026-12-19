@@ -157,7 +157,9 @@ def image_input(
                     lossless=True,
                 )
             with Image.open(path) as animation:
-                animation.seek(1)
+                selected = 0 if request.param == "webp" else 1
+                animation.seek(selected)
+                animation.load()
                 yield (
                     animation,
                     {
@@ -166,8 +168,12 @@ def image_input(
                         "loop": 2,
                     },
                 )
-                assert animation.tell() == 1
-                assert animation.convert("RGB").getpixel((0, 0)) == (0, 0, 255)
+                assert animation.tell() == selected
+                assert animation.info["duration"] == [70, 130][selected]
+                if request.param == "webp":
+                    assert animation.info["timestamp"] == 0
+                pixel = (0, 0, 255) if selected else (12, 34, 56)
+                assert animation.convert("RGB").getpixel((0, 0)) == pixel
         elif request.param == "converted":
             with original.convert("RGBA") as converted:
                 yield (
@@ -210,6 +216,19 @@ async def test_async_client_uploads_image(
     async with client_cls(image_service_url, token="") as client:
         assert await client.inspect_image(image=image) == expected
         assert await client.inspect_image(image=image) == expected
+
+
+def test_upload_loaded_gif_after_source_closed(
+    image_service_url: str, tmp_path: Path
+) -> None:
+    path = tmp_path / "still.gif"
+    with Image.new("RGB", (2, 3), "red") as original:
+        original.save(path)
+    with path.open("rb") as source:
+        image = Image.open(source)
+        image.load()
+    with image, bentoml.SyncHTTPClient(image_service_url, token="") as client:
+        assert client.inspect_image(image=image)["pixels"] == [[255, 0, 0]]
 
 
 def test_sync_client_submits_image(image_service_url: str) -> None:

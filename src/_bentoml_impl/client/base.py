@@ -120,6 +120,8 @@ def _save_animation(image: t.Any, stream: io.BytesIO) -> None:
         image.save(stream, format=image.format, save_all=True, **options)
     finally:
         image.seek(frame)
+        if image.format == "WEBP":
+            image.load()  # seek alone leaves the last frame's timing in info.
     stream.seek(0)
 
 
@@ -131,7 +133,15 @@ class ClientFileManager:
         if isinstance(value, str) and not is_http_url(value):
             value = pathlib.Path(value)
         if is_image_type(type(value)):
-            if getattr(value, "is_animated", False):
+            try:
+                animated = getattr(value, "is_animated", False)
+            except ValueError:
+                # Pillow probes GIF frames lazily, even after a still image was
+                # loaded and the caller closed its file.
+                if value.format != "GIF" or not getattr(value.fp, "closed", False):
+                    raise
+                animated = False
+            if animated:
                 fp = io.BytesIO()
                 self._opened_files.append(fp)
                 _save_animation(value, fp)

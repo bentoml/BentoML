@@ -13,6 +13,7 @@ import httpx
 
 from _bentoml_sdk import IODescriptor
 from _bentoml_sdk.typing_utils import is_image_type
+from _bentoml_sdk.validators import PILImageEncoder
 from bentoml._internal.utils.uri import is_http_url
 from bentoml.exceptions import BentoMLException
 
@@ -102,17 +103,58 @@ class AbstractClient(abc.ABC):
         return self.call("__call__", *args, **kwargs)
 
 
+def _is_animated(image: t.Any) -> bool:
+    loaded_gif = image.format == "GIF" and getattr(image, "fp", None) is None
+    try:
+        return getattr(image, "is_animated", False)
+    except ValueError:
+        if not loaded_gif:
+            raise
+        # A lazy GIF probe can put a closed stream back on a loaded image.
+        # Restore its original state so its pixels remain usable on later calls.
+        image.fp = None
+        return False
+
+
+def _save_animation(image: t.Any, stream: io.BytesIO) -> None:
+    frame = image.tell()
+    try:
+        options: dict[str, t.Any] = {}
+        if image.format == "WEBP":
+            # Pillow exposes WebP durations on load and otherwise repeats one
+            # duration for the whole animation, with infinite looping.
+            durations = []
+            for index in range(image.n_frames):
+                image.seek(index)
+                image.load()
+                durations.append(image.info["duration"])
+            options.update(duration=durations, loop=image.info["loop"], lossless=True)
+        image.seek(0)
+        image.save(stream, format=image.format, save_all=True, **options)
+    finally:
+        image.seek(frame)
+        if image.format == "WEBP":
+            image.load()  # seek alone leaves the last frame's timing in info.
+    stream.seek(0)
+
+
 class ClientFileManager:
     def __init__(self) -> None:
-        self._opened_files: list[io.BufferedReader] = []
+        self._opened_files: list[t.IO[bytes]] = []
 
     def get_file(self, value: t.Any) -> str | tuple[str, t.IO[bytes], str | None]:
         if isinstance(value, str) and not is_http_url(value):
             value = pathlib.Path(value)
         if is_image_type(type(value)):
-            fp = getattr(value, "_fp", value.fp)
-            fname = getattr(fp, "name", None)
-            fmt = value.format.lower()
+            if _is_animated(value):
+                fp = io.BytesIO()
+                self._opened_files.append(fp)
+                _save_animation(value, fp)
+            else:
+                fp = io.BytesIO(PILImageEncoder().encode(value))
+                self._opened_files.append(fp)
+            fname = getattr(value, "filename", None)
+            fmt = (value.format or "PNG").lower()
             return (
                 pathlib.Path(fname).name if fname else f"upload-image.{fmt}",
                 fp,

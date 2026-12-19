@@ -65,7 +65,6 @@ class HTTPClient(AbstractClient, t.Generic[C]):
     server_ready_timeout: float | None = None
     service: Service[t.Any] | None = None
 
-    _file_manager: ClientFileManager = attr.field(init=False, factory=ClientFileManager)
     _temp_dir: tempfile.TemporaryDirectory[str] = attr.field(init=False)
     _setup_done: bool = attr.field(init=False, default=False)
 
@@ -195,6 +194,7 @@ class HTTPClient(AbstractClient, t.Generic[C]):
         args: t.Sequence[t.Any],
         kwargs: dict[str, t.Any],
         headers: t.Mapping[str, str],
+        file_manager: ClientFileManager,
     ) -> httpx.Request:
         from opentelemetry import propagate
 
@@ -209,7 +209,7 @@ class HTTPClient(AbstractClient, t.Generic[C]):
                 and model.multipart_fields
                 and self.media_type == "application/json"
             ):
-                return self._build_multipart(endpoint, model, headers)
+                return self._build_multipart(endpoint, model, headers, file_manager)
             elif isinstance(rendered := model.model_dump(), (str, bytes)):
                 headers.update({"content-type": model.mime_type()})
                 return self.client.build_request(
@@ -244,7 +244,7 @@ class HTTPClient(AbstractClient, t.Generic[C]):
                 args = ()
                 passthrough = True
             elif endpoint.input.get("type") == "file":
-                file = self._file_manager.get_file(value)
+                file = file_manager.get_file(value)
                 if isinstance(file, str):
                     content = file
                 else:
@@ -292,7 +292,7 @@ class HTTPClient(AbstractClient, t.Generic[C]):
             for schema in endpoint.input["properties"].values()
         )
         if has_file:
-            return self._build_multipart(endpoint, kwargs, headers)
+            return self._build_multipart(endpoint, kwargs, headers, file_manager)
         payload = self.serde.serialize(kwargs, endpoint.input)
         headers.update(payload.headers)
         return self.client.build_request(
@@ -309,6 +309,7 @@ class HTTPClient(AbstractClient, t.Generic[C]):
         endpoint: ClientEndpoint,
         model: IODescriptor | dict[str, t.Any],
         headers: httpx.Headers,
+        file_manager: ClientFileManager,
     ) -> httpx.Request:
         def is_file_field(k: str) -> bool:
             if isinstance(model, IODescriptor):
@@ -334,7 +335,7 @@ class HTTPClient(AbstractClient, t.Generic[C]):
                 value = [value]
 
             for v in value:
-                file = self._file_manager.get_file(v)
+                file = file_manager.get_file(v)
                 if isinstance(file, str):
                     data[name] = file
                 else:
@@ -490,8 +491,9 @@ class SyncHTTPClient(HTTPClient[httpx.Client]):
     def _submit(
         self, __endpoint: ClientEndpoint, /, *args: t.Any, **kwargs: t.Any
     ) -> Task:
+        file_manager = ClientFileManager()
         try:
-            req = self._build_request(__endpoint, args, kwargs, {})
+            req = self._build_request(__endpoint, args, kwargs, {}, file_manager)
             req.url = req.url.copy_with(path=f"{__endpoint.route}/submit")
             resp = self.client.send(req)
             if resp.is_error:
@@ -503,9 +505,7 @@ class SyncHTTPClient(HTTPClient[httpx.Client]):
             data = resp.json()
             return Task(data["task_id"], __endpoint, self)
         finally:
-            for f in self._opened_files:
-                f.close()
-            self._opened_files.clear()
+            file_manager.close()
 
     def _get_task_result(self, __endpoint: ClientEndpoint, /, task_id: str) -> t.Any:
         resp = self.request(
@@ -560,8 +560,11 @@ class SyncHTTPClient(HTTPClient[httpx.Client]):
         *,
         headers: t.Mapping[str, str] | None = None,
     ) -> t.Any:
+        file_manager = ClientFileManager()
         try:
-            req = self._build_request(endpoint, args, kwargs, headers or {})
+            req = self._build_request(
+                endpoint, args, kwargs, headers or {}, file_manager
+            )
             resp = self.client.send(req, stream=endpoint.stream_output)
             if resp.is_error:
                 resp.read()
@@ -574,7 +577,7 @@ class SyncHTTPClient(HTTPClient[httpx.Client]):
             else:
                 return self._parse_response(endpoint, resp)
         finally:
-            self._file_manager.close()
+            file_manager.close()
 
     def _parse_response(self, endpoint: ClientEndpoint, resp: httpx.Response) -> t.Any:
         payload = Payload((resp.read(),), resp.headers)
@@ -710,8 +713,9 @@ class AsyncHTTPClient(HTTPClient[httpx.AsyncClient]):
     async def _submit(
         self, __endpoint: ClientEndpoint, /, *args: t.Any, **kwargs: t.Any
     ) -> AsyncTask:
+        file_manager = ClientFileManager()
         try:
-            req = self._build_request(__endpoint, args, kwargs, {})
+            req = self._build_request(__endpoint, args, kwargs, {}, file_manager)
             req.url = req.url.copy_with(path=f"{__endpoint.route}/submit")
             resp = await self.client.send(req)
             if resp.is_error:
@@ -723,7 +727,7 @@ class AsyncHTTPClient(HTTPClient[httpx.AsyncClient]):
             data = resp.json()
             return AsyncTask(data["task_id"], __endpoint, self)
         finally:
-            self._file_manager.close()
+            file_manager.close()
 
     async def _get_task_status(
         self, __endpoint: ClientEndpoint, /, task_id: str
@@ -782,8 +786,11 @@ class AsyncHTTPClient(HTTPClient[httpx.AsyncClient]):
         *,
         headers: t.Mapping[str, str] | None = None,
     ) -> t.Any:
+        file_manager = ClientFileManager()
         try:
-            req = self._build_request(endpoint, args, kwargs, headers or {})
+            req = self._build_request(
+                endpoint, args, kwargs, headers or {}, file_manager
+            )
             resp = await self.client.send(req, stream=endpoint.stream_output)
             if resp.is_error:
                 await resp.aread()
@@ -796,7 +803,7 @@ class AsyncHTTPClient(HTTPClient[httpx.AsyncClient]):
             else:
                 return await self._parse_response(endpoint, resp)
         finally:
-            self._file_manager.close()
+            file_manager.close()
 
     async def _parse_response(
         self, endpoint: ClientEndpoint, resp: httpx.Response

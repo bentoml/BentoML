@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import uvicorn
 from PIL import Image
+from PIL import ImageSequence
 
 import bentoml
 from _bentoml_impl.client.base import ClientFileManager
@@ -34,23 +35,34 @@ def no_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("no_proxy", "127.0.0.1")
 
 
+def describe_image(image: Image.Image) -> dict[str, t.Any]:
+    if image.format in ("GIF", "WEBP"):
+        pixels = []
+        durations = []
+        for frame in ImageSequence.Iterator(image):
+            pixels.append(list(frame.convert("RGB").getpixel((0, 0))))
+            durations.append(frame.info.get("duration"))
+        return {
+            "pixels": pixels,
+            "durations": durations,
+            "loop": image.info.get("loop"),
+        }
+    return {
+        "size": list(image.size),
+        "mode": image.mode,
+        "pixel": list(image.getpixel((0, 0))),
+    }
+
+
 @bentoml.service(metrics={"enabled": False})
 class ImageService:
     @bentoml.api
     def inspect_image(self, image: Image.Image) -> dict[str, t.Any]:
-        return {
-            "size": list(image.size),
-            "mode": image.mode,
-            "pixel": list(image.getpixel((0, 0))),
-        }
+        return describe_image(image)
 
     @bentoml.api
     def inspect_root(self, image: Image.Image, /) -> dict[str, t.Any]:
-        return {
-            "size": list(image.size),
-            "mode": image.mode,
-            "pixel": list(image.getpixel((0, 0))),
-        }
+        return describe_image(image)
 
     @bentoml.api
     def inspect_slow(self, image: Image.Image) -> int:
@@ -121,7 +133,7 @@ def image_service_url() -> t.Iterator[str]:
             assert not thread.is_alive()
 
 
-@pytest.fixture(params=["new", "converted", "loaded", "jpeg", "path"])
+@pytest.fixture(params=["new", "converted", "loaded", "jpeg", "gif", "webp", "path"])
 def image_input(
     request: pytest.FixtureRequest, tmp_path: Path
 ) -> t.Iterator[tuple[Image.Image | Path, dict[str, t.Any]]]:
@@ -129,6 +141,33 @@ def image_input(
     with Image.new("RGB", (2, 3), (12, 34, 56)) as original:
         if request.param == "new":
             yield original, expected
+        elif request.param in ("gif", "webp"):
+            if request.param == "webp":
+                Image.init()
+                if "WEBP" not in Image.SAVE_ALL:
+                    pytest.skip("Pillow has no animated WebP support")
+            path = tmp_path / f"animated.{request.param}"
+            with Image.new("RGB", (2, 3), "blue") as last:
+                original.save(
+                    path,
+                    save_all=True,
+                    append_images=[last],
+                    duration=[70, 130],
+                    loop=2,
+                    lossless=True,
+                )
+            with Image.open(path) as animation:
+                animation.seek(1)
+                yield (
+                    animation,
+                    {
+                        "pixels": [[12, 34, 56], [0, 0, 255]],
+                        "durations": [70, 130],
+                        "loop": 2,
+                    },
+                )
+                assert animation.tell() == 1
+                assert animation.convert("RGB").getpixel((0, 0)) == (0, 0, 255)
         elif request.param == "converted":
             with original.convert("RGBA") as converted:
                 yield (

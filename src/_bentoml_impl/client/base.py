@@ -103,6 +103,26 @@ class AbstractClient(abc.ABC):
         return self.call("__call__", *args, **kwargs)
 
 
+def _save_animation(image: t.Any, stream: io.BytesIO) -> None:
+    frame = image.tell()
+    try:
+        options: dict[str, t.Any] = {}
+        if image.format == "WEBP":
+            # Pillow exposes WebP durations on load and otherwise repeats one
+            # duration for the whole animation, with infinite looping.
+            durations = []
+            for index in range(image.n_frames):
+                image.seek(index)
+                image.load()
+                durations.append(image.info["duration"])
+            options.update(duration=durations, loop=image.info["loop"], lossless=True)
+        image.seek(0)
+        image.save(stream, format=image.format, save_all=True, **options)
+    finally:
+        image.seek(frame)
+    stream.seek(0)
+
+
 class ClientFileManager:
     def __init__(self) -> None:
         self._opened_files: list[t.IO[bytes]] = []
@@ -111,8 +131,13 @@ class ClientFileManager:
         if isinstance(value, str) and not is_http_url(value):
             value = pathlib.Path(value)
         if is_image_type(type(value)):
-            fp = io.BytesIO(PILImageEncoder().encode(value))
-            self._opened_files.append(fp)
+            if getattr(value, "is_animated", False):
+                fp = io.BytesIO()
+                self._opened_files.append(fp)
+                _save_animation(value, fp)
+            else:
+                fp = io.BytesIO(PILImageEncoder().encode(value))
+                self._opened_files.append(fp)
             fname = getattr(value, "filename", None)
             fmt = (value.format or "PNG").lower()
             return (

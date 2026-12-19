@@ -108,6 +108,21 @@ class Job(t.Generic[T_IN, T_OUT]):
     dispatch_time: float = 0
 
 
+def _is_empty_params(data: t.Any) -> bool:
+    return (
+        hasattr(data, "args")
+        and hasattr(data, "kwargs")
+        and not data.args
+        and not data.kwargs
+    )
+
+
+def _default_get_batch_size(data: t.Any) -> int:
+    if _is_empty_params(data):
+        return 1
+    return data.sample.batch_size
+
+
 class CorkDispatcher(t.Generic[T_IN, T_OUT]):
     """
     A decorator that:
@@ -127,7 +142,7 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
         *,
         shared_sema: t.Optional[NonBlockSema] = None,
         fallback: t.Callable[[], T_OUT],
-        get_batch_size: t.Callable[[T_IN], int] = lambda x: x.sample.batch_size,
+        get_batch_size: t.Callable[[T_IN], int] = _default_get_batch_size,
         batch_dim: tuple[int, int] = (0, 0),
     ) -> None:
         ...
@@ -377,6 +392,11 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
             num_batches = self.max_batch_size
         batch_size = 0
         while len(self._queue) > 0 and batch_size < num_batches:
+            # Zero-argument requests have no batch input to expand, so never coalesce them.
+            if _is_empty_params(self._queue[0].data):
+                if batch_size == 0:
+                    yield self._queue.popleft()
+                break
             try:
                 next_batch_size = self.get_batch_size(self._queue[0].data)
             except Exception:

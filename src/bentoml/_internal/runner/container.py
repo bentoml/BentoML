@@ -469,6 +469,11 @@ class ParamsContainer(DataContainer[Params[Payload], Params[Payload]]):
     def batches_to_batch(
         cls, batches: t.Sequence[Params[Payload]], batch_dim: int
     ) -> tuple[Params[Payload], list[int]]:
+        if not batches:
+            return Params(), []
+        if not batches[0].args and not batches[0].kwargs:
+            return Params(), list(range(len(batches) + 1))
+
         converted = Params.agg(
             batches,
             agg_func=lambda payloads: AutoContainer.from_batch_payloads(
@@ -506,6 +511,8 @@ class ParamsContainer(DataContainer[Params[Payload], Params[Payload]]):
 
     @classmethod
     def get_batch_size(cls, batch: Params[Payload], batch_dim: int) -> int:
+        if not batch.args and not batch.kwargs:
+            return 1
         return batch.sample.batch_size
 
 

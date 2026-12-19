@@ -53,7 +53,10 @@ class Params(t.Generic[T]):
 
     def all_equal(self) -> bool:
         value_iter = iter(self.items())
-        _, first = next(value_iter)
+        try:
+            _, first = next(value_iter)
+        except StopIteration:
+            return True
         return all(v == first for _, v in value_iter)
 
     def map(self, function: t.Callable[[T], To]) -> Params[To]:
@@ -84,6 +87,8 @@ class Params(t.Generic[T]):
         Iter over a Params of iterable values into a list of Params. All values should
         have the same length.
         """
+        if not self.args and not self.kwargs:
+            return
 
         iter_params = self.map(iter)
         try:
@@ -136,6 +141,11 @@ def payload_paramss_to_batch_params(
     batch_dim: int,
     # TODO: support mapping from arg to batch dimension
 ) -> tuple[Params[t.Any], list[int]]:
+    if not paramss:
+        return Params(), []
+    if not paramss[0].args and not paramss[0].kwargs:
+        return Params(), list(range(len(paramss) + 1))
+
     from ..runner.container import AutoContainer
 
     _converted_params = Params.agg(

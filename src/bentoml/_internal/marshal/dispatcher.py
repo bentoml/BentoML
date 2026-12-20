@@ -106,6 +106,7 @@ class Job(t.Generic[T_IN, T_OUT]):
     data: T_IN
     future: asyncio.Future[T_OUT | Exception]
     dispatch_time: float = 0
+    dispatch_alone: bool = False
 
 
 class CorkDispatcher(t.Generic[T_IN, T_OUT]):
@@ -378,15 +379,24 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
         if num_batches is None:
             num_batches = self.max_batch_size
         batch_size = 0
+        has_inputs = False
         while len(self._queue) > 0 and batch_size < num_batches:
             job = self._queue.popleft()
+            if job.dispatch_alone:
+                yield job
+                return
             try:
                 next_batch_size = self.get_batch_size(job.data)
             except Exception:
-                logger.exception(
-                    "error in batch-size aware batching, falling back to regular batching method",
-                )
-                next_batch_size = 1
+                # A size probe can fail even when the callback accepts the input.
+                # Try it alone so a bad batch axis cannot fail its neighbors.
+                logger.exception("Cannot determine batch size, dispatching input alone")
+                if has_inputs:
+                    job.dispatch_alone = True
+                    self._queue.appendleft(job)
+                else:
+                    yield job
+                return
             try:
                 remaining = num_batches - batch_size
                 if next_batch_size > remaining:
@@ -399,6 +409,7 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
                 if not job.future.done():
                     job.future.set_result(exc)
                 continue
+            has_inputs = True
             yield job
 
     def split_job(

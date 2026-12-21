@@ -33,7 +33,7 @@ def health() -> bool:
     has_buildx = subprocess.check_output([client, "buildx", "--help"]).decode("utf-8")
     if "--builder string" not in has_buildx:
         logger.warning(
-            "Buildx is not installed. See https://docs.docker.com/build/buildx/install/ for instalation instruction."
+            "Buildx is not installed. See https://github.com/docker/buildx#installing for instalation instruction."
         )
         return False
     return True

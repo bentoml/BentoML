@@ -19,7 +19,8 @@ async def test_input_split_failure_does_not_stall_dispatcher(training, monkeypat
         max_latency_in_ms=1000,
         max_batch_size=2,
         fallback=lambda: None,
-        get_batch_size=partial(AutoContainer.get_batch_size, batch_dim=1),
+        # A custom size function can succeed even when the split fails.
+        get_batch_size=len,
         batch_dim=(1, 1),
     )
     if not training:
@@ -33,7 +34,7 @@ async def test_input_split_failure_does_not_stall_dispatcher(training, monkeypat
         return inputs
 
     try:
-        # Lists report their length but cannot be split on axis 1.
+        # len() succeeds, but a list cannot be split on axis 1.
         with pytest.raises(AssertionError, match="batch_dim"):
             await asyncio.wait_for(predict([1, 2, 3]), timeout=2)
         assert not dispatcher._sema.is_locked()
@@ -58,7 +59,10 @@ async def test_input_split_failure_does_not_stall_dispatcher(training, monkeypat
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("bad_index", [0, 1, 2])
-async def test_input_with_missing_batch_axis_runs_alone(bad_index):
+@pytest.mark.parametrize(
+    ("bad_input", "error"), [(np.array([1, 2]), ValueError), ([1, 2], AssertionError)]
+)
+async def test_input_with_missing_batch_axis_runs_alone(bad_index, bad_input, error):
     dispatcher = CorkDispatcher(
         max_latency_in_ms=1000,
         max_batch_size=4,
@@ -74,7 +78,7 @@ async def test_input_with_missing_batch_axis_runs_alone(bad_index):
 
     # The empty input is valid and must also be isolated from the bad one.
     inputs = [np.empty((1, 0)), np.array([[3, 4]])]
-    inputs.insert(bad_index, np.array([1, 2]))
+    inputs.insert(bad_index, bad_input)
     try:
         results = await asyncio.wait_for(
             asyncio.gather(*(predict(x) for x in inputs), return_exceptions=True),
@@ -82,7 +86,7 @@ async def test_input_with_missing_batch_axis_runs_alone(bad_index):
         )
         for i, result in enumerate(results):
             if i == bad_index:
-                assert isinstance(result, ValueError)
+                assert isinstance(result, error)
             else:
                 np.testing.assert_array_equal(result, inputs[i] * 2)
     finally:

@@ -580,6 +580,10 @@ class DefaultContainer(DataContainer[t.Any, t.List[t.Any]]):
 
     @classmethod
     def get_batch_size(cls, batch: t.Any, batch_dim: int) -> int:
+        # Reject unsupported axes before a list can join an unrelated batch.
+        assert batch_dim == 0, (
+            "Default Runner DataContainer does not support batch_dim other than 0"
+        )
         if isinstance(batch, list):
             return len(t.cast(t.List[t.Any], batch))
         return 1

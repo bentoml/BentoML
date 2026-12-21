@@ -106,6 +106,7 @@ class Job(t.Generic[T_IN, T_OUT]):
     data: T_IN
     future: asyncio.Future[T_OUT | Exception]
     dispatch_time: float = 0
+    dispatch_alone: bool = False
 
 
 class CorkDispatcher(t.Generic[T_IN, T_OUT]):
@@ -242,10 +243,11 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
                     await asyncio.sleep(self.TICKET_INTERVAL)
                     continue
 
-                req_count += 1
-                # call
-                self._sema.acquire()
                 inputs_info = tuple(self._get_inputs())
+                if not inputs_info:
+                    continue
+                req_count += 1
+                self._sema.acquire()
                 self._loop.create_task(self.outbound_call(inputs_info, training=True))
         except Exception:
             logger.exception("Error in training optimizer")
@@ -317,9 +319,10 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
                 ):
                     await asyncio.sleep(self.TICKET_INTERVAL)
                     continue
-                # call
-                self._sema.acquire()
                 inputs_info = tuple(self._get_inputs())
+                if not inputs_info:
+                    continue
+                self._sema.acquire()
                 self._loop.create_task(self.outbound_call(inputs_info))
             except Exception:
                 logger.exception("Error processing batch requests")
@@ -376,26 +379,38 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
         if num_batches is None:
             num_batches = self.max_batch_size
         batch_size = 0
+        has_inputs = False
         while len(self._queue) > 0 and batch_size < num_batches:
+            job = self._queue.popleft()
+            if job.dispatch_alone:
+                yield job
+                return
             try:
-                next_batch_size = self.get_batch_size(self._queue[0].data)
+                next_batch_size = self.get_batch_size(job.data)
             except Exception:
-                logger.exception(
-                    "error in batch-size aware batching, falling back to regular batching method",
-                )
-                next_batch_size = 1
-            if batch_size + next_batch_size <= num_batches:
+                # A size probe can fail even when the callback accepts the input.
+                # Try it alone so a bad batch axis cannot fail its neighbors.
+                logger.exception("Cannot determine batch size, dispatching input alone")
+                if has_inputs:
+                    job.dispatch_alone = True
+                    self._queue.appendleft(job)
+                else:
+                    yield job
+                return
+            try:
+                remaining = num_batches - batch_size
+                if next_batch_size > remaining:
+                    job, tail = self.split_job(job, [0, remaining, next_batch_size])
+                    self._queue.appendleft(tail)
+                    next_batch_size = remaining
                 batch_size += next_batch_size
-                yield self._queue.popleft()
-            else:
-                job = self._queue.popleft()
-                chunk_size = num_batches - batch_size  # chunk_size < next_batch_size
-                first_job, second_job = self.split_job(
-                    job, [0, chunk_size, next_batch_size]
-                )
-                batch_size += chunk_size
-                self._queue.appendleft(second_job)
-                yield first_job
+            except Exception as exc:
+                # Keep jobs already selected for this batch if one input cannot split.
+                if not job.future.done():
+                    job.future.set_result(exc)
+                continue
+            has_inputs = True
+            yield job
 
     def split_job(
         self, job: Job[T_IN, T_OUT], split_indexes: list[int]

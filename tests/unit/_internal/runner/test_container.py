@@ -21,7 +21,13 @@ def test_default_container(batch_dim_exc: t.Type[Exception], wrong_batch_dim: in
     assert restored_l1 == l1
     assert restored_l2 == l2
 
+    assert c.DefaultContainer.get_batch_size(l1, batch_dim=0) == len(l1)
+    assert c.DefaultContainer.get_batch_size([], batch_dim=0) == 0
+
     # DefaultContainer should only allow batch_dim = 0
+    with pytest.raises(batch_dim_exc):
+        c.DefaultContainer.get_batch_size(l1, batch_dim=wrong_batch_dim)
+
     with pytest.raises(batch_dim_exc):
         c.DefaultContainer.batches_to_batch([l1, l2], batch_dim=wrong_batch_dim)
 

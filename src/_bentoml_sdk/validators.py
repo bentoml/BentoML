@@ -334,10 +334,18 @@ class DataframeSchema:
     def encode(self, df: pd.DataFrame, info: core_schema.SerializationInfo) -> t.Any:
         if not info.mode_is_json():
             return df
+        from pandas import NaT
+
         if self.orient == "records":
-            return df.to_dict(orient="records")
+            return [
+                {name: None if value is NaT else value for name, value in row.items()}
+                for row in df.to_dict(orient="records")
+            ]
         elif self.orient == "columns":
-            return df.to_dict(orient="list")
+            return {
+                name: [None if value is NaT else value for value in values]
+                for name, values in df.to_dict(orient="list").items()
+            }
         else:
             raise ValueError("Only 'records' and 'columns' are supported for orient")
 

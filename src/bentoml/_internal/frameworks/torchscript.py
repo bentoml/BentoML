@@ -49,7 +49,7 @@ def load_model(
         device_id:
             Optional devices to put the given model on. Refer to https://pytorch.org/docs/stable/tensor_attributes.html#torch.torch.device
         _extra_files:
-            A dictionary of file names and a empty string. See https://pytorch.org/docs/stable/generated/torch.jit.load.html.
+            A dictionary of file names and a empty string. See https://docs.pytorch.org/docs/2.8/generated/torch.jit.load.html.
 
     Returns:
         :obj:`torch.ScriptModule`: an instance of :obj:`torch.ScriptModule` from BentoML modelstore.

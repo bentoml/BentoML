@@ -147,11 +147,17 @@ def set_verbosity(verbosity: int) -> None:
 
 
 def set_debug_mode(enabled: bool = True) -> None:
-    set_verbosity(1)
+    if enabled:
+        set_verbosity(1)
+    elif get_debug_mode():
+        set_verbosity(0)
 
 
 def set_quiet_mode(enabled: bool = True) -> None:
-    set_verbosity(-1)
+    if enabled:
+        set_verbosity(-1)
+    elif get_quiet_mode():
+        set_verbosity(0)
 
 
 def get_debug_mode() -> bool:

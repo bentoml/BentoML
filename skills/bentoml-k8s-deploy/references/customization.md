@@ -91,6 +91,7 @@ with a raw `env: {BENTOML_CONFIG_OVERRIDES: '<json>'}` entry on the caller **whi
 | `traffic.timeout` | `60` (seconds) | Server-side request deadline; exceeding it returns **HTTP 504**. Also the basis of the client timeout used when *calling* this service (× 1.01). |
 | `traffic.max_concurrency` | unset (unlimited) | Cap on concurrent requests. Implemented as a semaphore **per worker** sized `ceil(max_concurrency / workers)`; over the cap the request is **rejected immediately with HTTP 429** `{"error":"Too many requests"}` — never queued. Health and metrics paths bypass it. |
 | `workers` | `1` | Uvicorn worker processes per pod. `"cpu_count"` uses the cgroup CPU count (so it follows the container's CPU limit) — **but `"cpu_count"` also disables BentoML's GPU assignment**, so never use it on a GPU service. Divides `max_concurrency`; wants ~1 CPU each. |
+| `threads` | `1` | AnyIO capacity limiter size for synchronous APIs per worker. Also accepted through `BENTOML_CONFIG` / `BENTOML_CONFIG_OVERRIDES` (and overrides `@bentoml.service(threads=N)` when set in explicit config). |
 | `backlog` | `2048` | Socket accept backlog. |
 | `metrics.enabled` | `true` | Turning it off removes `/metrics` and breaks concurrency-based HPAs. |
 | `metrics.namespace` | `bentoml_service` | Prefix for the request metrics (`request_total`, `request_in_progress`, `request_duration_seconds`, `last_request_timestamp_seconds`). Changing it renames those — update your HPA/PromQL. It does **not** rename `bentoml_service_adaptive_batch_size`, whose namespace is hard-coded. |
@@ -128,7 +129,6 @@ Do not offer these as env knobs; they silently do nothing.
 
 | Key / var | Reality |
 |---|---|
-| `services.<Svc>.threads` | Read from the **decorator config** only, not the merged container config. Changing it via env has no effect — it must be `@bentoml.service(threads=N)`. |
 | `services.<Svc>.endpoints.livez` / `.readyz` | Not in the config schema at all; only a `@bentoml.service(endpoints=...)` kwarg, and even then it does not move the served routes (they stay `/livez`, `/healthz`, `/readyz`) — it only affects log/metric skip paths and the URL a dependency client polls. **Keep the manifest probes on `/livez` and `/readyz`.** The one thing that *does* move them is `path_prefix` — next row. |
 | `@bentoml.service(path_prefix="/x")` | **Not** an env knob (decorator/code only), but it is the one setting that relocates the system routes: `/livez`, `/healthz`, `/readyz` **and** `/metrics` all move under the prefix. Consequences: the manifest's probe paths must become `/x/readyz` and `/x/livez`, the Prometheus scrape path becomes `/x/metrics`, and the concurrency limiter's hard-coded bypass list (`/metrics`, `/healthz`, `/livez`, `/readyz`, matched exactly) no longer matches — so under `path_prefix` probe requests start consuming `max_concurrency` slots and can be answered with 429. Check for it during topology discovery. |
 | `services.<Svc>.batching.*` | Inert. Batching is configured per API method: `@bentoml.api(batchable=True, max_batch_size=..., max_latency_ms=...)`. An overloaded batch dispatcher returns **HTTP 503** `"process is overloaded"`, not 429. |

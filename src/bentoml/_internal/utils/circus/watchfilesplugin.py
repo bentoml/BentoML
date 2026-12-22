@@ -113,8 +113,9 @@ class ServiceReloaderPlugin(CircusPlugin):
         pass
 
     def handle_stop(self) -> None:
-        self.watcher.join()
         self.exit_event.set()
+        if hasattr(self, "watcher"):
+            self.watcher.join()
 
     def display_path(self, change: set[FileChange]) -> tuple[str, str]:
         type_change, path = change.pop()

@@ -95,6 +95,7 @@ class ServiceAppFactory(BaseAppFactory):
         config = services[service.name]
         traffic = config.get("traffic")
         workers = config.get("workers")
+        self._threads = config.get("threads", 1)
         timeout = traffic.get("timeout")
         max_concurrency = traffic.get("max_concurrency")
         self.enable_access_control = enable_access_control
@@ -659,8 +660,7 @@ class ServiceAppFactory(BaseAppFactory):
         **kwargs: t.Any,
     ) -> R:
         if self._limiter is None:
-            threads = self.service.config.get("threads", 1)
-            self._limiter = anyio.CapacityLimiter(threads)
+            self._limiter = anyio.CapacityLimiter(self._threads)
         func = functools.partial(func, *args, **kwargs)
         output = await anyio.to_thread.run_sync(func, limiter=self._limiter)
         return output

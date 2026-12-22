@@ -109,3 +109,29 @@ def test_pandas_container(batch_dim_exc: t.Type[Exception], wrong_batch_dim: int
         c.PandasDataFrameContainer.batch_to_batches(
             batch, indices, batch_dim=wrong_batch_dim
         )
+
+
+def test_pandas_get_batch_size_returns_int():
+    """get_batch_size must return an int, not the shape tuple."""
+    df = pd.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
+    size = c.PandasDataFrameContainer.get_batch_size(df, batch_dim=0)
+    assert isinstance(size, int)
+    assert size == 3
+
+
+@pytest.mark.parametrize("mode", ["RGB", "RGBA", "L", "P", "CMYK", "YCbCr", "I", "F"])
+def test_pil_to_payload_without_format(mode: str):
+    """to_payload must not crash when the image has no format (in-memory), and
+    the image must survive the round trip, including modes PNG cannot encode."""
+    from PIL import Image
+
+    img = Image.new(mode, (4, 4))
+    bands = len(img.getbands())
+    img.putpixel((1, 2), 7 if bands == 1 else (7,) * bands)
+    assert img.format is None  # in-memory images have no format
+    payload = c.PILImageContainer.to_payload(img, batch_dim=0)
+    restored = c.PILImageContainer.from_payload(payload)
+    assert restored.mode == img.mode
+    if mode == "P":  # PNG may renumber palette entries; compare the colours
+        restored, img = restored.convert("RGB"), img.convert("RGB")
+    assert list(restored.getdata()) == list(img.getdata())

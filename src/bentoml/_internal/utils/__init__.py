@@ -338,8 +338,10 @@ class cached_contextmanager:
             else:
                 with func_m(*args, **kwargs) as value:
                     self._cache[cache_key] = value
-                    yield value
-                    self._cache.pop(cache_key)
+                    try:
+                        yield value
+                    finally:
+                        self._cache.pop(cache_key, None)
 
         return _func
 

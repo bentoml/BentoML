@@ -438,11 +438,18 @@ class PILImageContainer(DataContainer["ext.PILImage", "ext.PILImage"]):
         "PIL.Image doesn't support batch inference."
         "You can convert it to numpy.ndarray before passing to the runner."
     )
+    # Modes PNG can encode losslessly; anything else falls back to TIFF.
+    _png_modes = frozenset({"1", "L", "LA", "P", "RGB", "RGBA", "I;16"})
 
     @classmethod
     def to_payload(cls, batch: ext.PILImage, batch_dim: int) -> Payload:
         buffer = io.BytesIO()
-        batch.save(buffer, format=batch.format or "PNG")
+        fmt = batch.format
+        if fmt is None:
+            # In-memory images have no format. PNG cannot encode modes such
+            # as CMYK, YCbCr, I or F, so those go through TIFF instead.
+            fmt = "PNG" if batch.mode in cls._png_modes else "TIFF"
+        batch.save(buffer, format=fmt)
         return cls.create_payload(buffer.getvalue(), batch_size=1)
 
     @classmethod

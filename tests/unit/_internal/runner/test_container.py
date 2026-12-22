@@ -119,12 +119,19 @@ def test_pandas_get_batch_size_returns_int():
     assert size == 3
 
 
-def test_pil_to_payload_without_format():
-    """to_payload must not crash when the image has no format (in-memory)."""
+@pytest.mark.parametrize("mode", ["RGB", "RGBA", "L", "P", "CMYK", "YCbCr", "I", "F"])
+def test_pil_to_payload_without_format(mode: str):
+    """to_payload must not crash when the image has no format (in-memory), and
+    the image must survive the round trip, including modes PNG cannot encode."""
     from PIL import Image
 
-    img = Image.new("RGB", (4, 4), color="red")
+    img = Image.new(mode, (4, 4))
+    bands = len(img.getbands())
+    img.putpixel((1, 2), 7 if bands == 1 else (7,) * bands)
     assert img.format is None  # in-memory images have no format
     payload = c.PILImageContainer.to_payload(img, batch_dim=0)
     restored = c.PILImageContainer.from_payload(payload)
+    assert restored.mode == img.mode
+    if mode == "P":  # PNG may renumber palette entries; compare the colours
+        restored, img = restored.convert("RGB"), img.convert("RGB")
     assert list(restored.getdata()) == list(img.getdata())

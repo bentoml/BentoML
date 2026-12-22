@@ -84,6 +84,26 @@ To specify the number of workers (for example, ``3``) within a Service:
     class MyService:
         # Service implementation
 
+``threads``
+^^^^^^^^^^^
+
+``threads`` controls how many synchronous API functions can run concurrently in each worker. It must be a positive integer and defaults to ``1``. BentoML runs synchronous API methods through an AnyIO capacity limiter sized by this field, so with the default a second synchronous call waits for the first to finish even if both are blocked waiting on I/O. Increase ``threads`` when synchronous methods spend most of their time waiting on network or disk; for CPU-bound work, scale the number of processes with ``workers`` instead.
+
+``backlog``
+^^^^^^^^^^^
+
+``backlog`` sets the listen backlog of the Service's HTTP server socket: the maximum number of incoming connections the operating system queues while they wait to be accepted. It defaults to ``2048`` and must be greater than ``64``. Increase it for bursty traffic if clients see connection errors before requests reach the Service. It does not limit how many requests are processed concurrently; use ``traffic.max_concurrency`` for that.
+
+Here is an example that configures the number of workers, concurrent synchronous calls per worker, and the socket backlog together:
+
+.. code-block:: python
+
+    @bentoml.service(workers=1, threads=4, backlog=256)
+    class MyService:
+        # Service implementation
+
+The defaults for these fields are defined in the `default service configuration <https://github.com/bentoml/BentoML/blob/main/src/bentoml/_internal/configuration/v2/default_configuration.yaml>`_.
+
 ``image``
 ^^^^^^^^^
 

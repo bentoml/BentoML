@@ -62,6 +62,8 @@ def use_arguments(
 
 def set_arguments(arguments: dict[str, Any], override: bool = True) -> None:
     """Set the arguments to be used by use_arguments."""
-    if not override:
+    if override:
+        arguments = {**arguments}
+    else:
         arguments = {**arguments, **BentoMLContainer.bento_arguments.get()}
     BentoMLContainer.bento_arguments.set(arguments)

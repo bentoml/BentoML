@@ -43,3 +43,14 @@ def test_set_arguments_override_replaces():
     set_arguments(d)
 
     assert BentoMLContainer.bento_arguments.get() == {"a": "new"}
+
+
+def test_set_arguments_override_does_not_alias_input():
+    d: dict[str, Any] = {"scale": 1}
+
+    set_arguments(d)
+    d["scale"] = 4
+
+    stored = BentoMLContainer.bento_arguments.get()
+    assert stored == {"scale": 1}
+    assert stored is not d

@@ -31,6 +31,38 @@ except ImportError:  # pragma: no cover
     )
 
 
+def _make_runner_method(_runner: t.Any, method: t.Any) -> t.Callable[..., t.Any]:
+    # Built in a function of its own so that each method keeps its own `method`;
+    # a closure created inside the loop would see only the last runner method.
+    async def _func(self, *args, **kwargs):
+        return await getattr(_runner, method.name).async_run(*args, **kwargs)
+
+    return _func
+
+
+def _make_batched_runner_method(
+    _runner: t.Any, method: t.Any, ray_batch_args: dict[str, t.Any]
+) -> t.Callable[..., t.Any]:
+    inp_batch_dim = method.config.batch_dim[0]
+    out_batch_dim = method.config.batch_dim[1]
+
+    @serve.batch(**ray_batch_args)
+    async def _func(self, *args, **kwargs):
+        params = Params(*args, **kwargs).map(
+            partial(AutoContainer.batches_to_batch, batch_dim=inp_batch_dim)
+        )
+        run_params = params.map(lambda arg: arg[0])
+        indices = next(iter(params.items()))[1][1]
+        results = await getattr(_runner, method.name).async_run(
+            *run_params.args, **run_params.kwargs
+        )
+        return AutoContainer.batch_to_batches(
+            results, indices=indices, batch_dim=out_batch_dim
+        )
+
+    return _func
+
+
 def _get_runner_deployment(
     svc: bentoml.legacy.Service,
     runner_name: str,
@@ -47,39 +79,11 @@ def _get_runner_deployment(
             _runner.init_local(quiet=True)
             for method in _runner.runner_methods:
                 if enable_batching and method.config.batchable:
-                    inp_batch_dim = method.config.batch_dim[0]
-                    out_batch_dim = method.config.batch_dim[1]
-                    ray_batch_args = (
-                        batching_config[method.name]
-                        if method.name in batching_config
-                        else {}
-                    )
-
-                    @serve.batch(**ray_batch_args)
-                    async def _func(self, *args, **kwargs):
-                        params = Params(*args, **kwargs).map(
-                            partial(
-                                AutoContainer.batches_to_batch, batch_dim=inp_batch_dim
-                            )
-                        )
-                        run_params = params.map(lambda arg: arg[0])
-                        indices = next(iter(params.items()))[1][1]
-                        results = await getattr(_runner, method.name).async_run(
-                            *run_params.args, **run_params.kwargs
-                        )
-                        return AutoContainer.batch_to_batches(
-                            results, indices=indices, batch_dim=out_batch_dim
-                        )
-
-                    setattr(RunnerDeployment, method.name, _func)
+                    ray_batch_args = batching_config.get(method.name, {})
+                    _func = _make_batched_runner_method(_runner, method, ray_batch_args)
                 else:
-
-                    async def _func(self, *args, **kwargs):
-                        return await getattr(_runner, method.name).async_run(
-                            *args, **kwargs
-                        )
-
-                    setattr(RunnerDeployment, method.name, _func)
+                    _func = _make_runner_method(_runner, method)
+                setattr(RunnerDeployment, method.name, _func)
 
     return serve.deployment(
         RunnerDeployment, name=f"bento-runner-{runner_name}", **runner_deployment_config

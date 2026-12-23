@@ -230,6 +230,8 @@ class TensorSchema:
             numpy_array = arr.numpy()
         else:
             assert isinstance(arr, torch.Tensor)
+            if arr.dtype == torch.bfloat16:
+                arr = arr.float()  # NumPy has no bfloat16
             if arr.device.type != "cpu":
                 numpy_array = arr.cpu().numpy()
             else:

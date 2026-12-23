@@ -1,4 +1,6 @@
+from typing import Any
 from typing import Generator
+from typing import TypeVar
 
 import numpy as np
 import numpy.typing as npt
@@ -6,6 +8,7 @@ import pandas as pd
 import pytest
 from starlette.testclient import TestClient
 from typing_extensions import Annotated
+from typing_extensions import TypeAliasType
 
 import bentoml
 from _bentoml_sdk.validators import TensorSchema
@@ -91,6 +94,23 @@ async def test_service_instantiate_to_async():
         "Hello, world! 1",
         "Hello, world! 2",
     ]
+
+
+def test_api_decorator_numpy_type_alias():
+    # npt.NDArray is a PEP 695 type alias like this one since numpy 2.5
+    ScalarT = TypeVar("ScalarT", bound=np.generic)
+    Array = TypeAliasType(
+        "Array", np.ndarray[Any, np.dtype[ScalarT]], type_params=(ScalarT,)
+    )
+
+    @bentoml.api
+    def numpy_func(_, arr: Array[np.float32]) -> None:
+        pass
+
+    assert (
+        TensorSchema(format="numpy-array", dtype="float32")
+        in numpy_func.input_spec.model_fields["arr"].metadata
+    )
 
 
 def test_api_decorator_numpy():

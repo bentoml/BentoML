@@ -36,18 +36,33 @@ else:
     Image = LazyLoader("Image", globals(), "PIL.Image")
 
 
+def _expand_type_alias(type_: t.Any) -> t.Any:
+    """Expand PEP 695 type aliases, e.g. ``npt.NDArray`` of numpy>=2.5."""
+    expanded = type_
+    try:
+        while hasattr(alias := get_origin(expanded), "__value__"):
+            params = dict(zip(alias.__type_params__, get_args(expanded)))
+            expanded = alias.__value__
+            if params and (free := getattr(expanded, "__parameters__", ())):
+                expanded = expanded[tuple(params.get(p, p) for p in free)]
+    except (NameError, TypeError):  # undefined forward reference, unusual parameters
+        return type_
+    return expanded
+
+
 def numpy_prepare_pydantic_annotations(
     source: t.Any, annotations: t.Iterable[t.Any], config: ConfigDict
 ) -> tuple[t.Any, list[t.Any]] | None:
-    if not getattr(source, "__module__", "").startswith("numpy"):
+    array_type = _expand_type_alias(source)
+    if not getattr(array_type, "__module__", "").startswith("numpy"):
         return None
 
-    origin = get_origin(source)
+    origin = get_origin(array_type)
 
     if origin is not np.ndarray:
         return None
 
-    args = get_args(source)
+    args = get_args(array_type)
     try:
         dtype = np.dtype(get_args(args[1])[0]).name if args else None
     except TypeError:

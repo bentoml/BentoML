@@ -91,6 +91,18 @@ class ResultStore(abc.ABC, t.Generic[Ti, To]):
 
 class Sqlite3Store(ResultStore[Request, Response]):
     RESULT_RETENTION = 60 * 60 * 24  # retain results for 24 hours
+    CREATE_TABLE = textwrap.dedent("""\
+        CREATE TABLE IF NOT EXISTS result (
+            task_id TEXT PRIMARY KEY,
+            name TEXT,
+            input BLOB,
+            status TEXT,
+            result BLOB,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            completed_at TIMESTAMP DEFAULT NULL
+        )
+        """)
 
     def __init__(self, db_file: str, serializer: Serde | None = None) -> None:
         self._conn = self._connect(db_file)
@@ -112,6 +124,8 @@ class Sqlite3Store(ResultStore[Request, Response]):
     async def __aenter__(self) -> "t.Self":
         self._conn = await self._conn
         await self._conn.execute("PRAGMA busy_timeout=5000")
+        # `bentoml serve` calls init_db first, `to_asgi()` does not
+        await self._conn.execute(self.CREATE_TABLE)
         return self
 
     async def __aexit__(self, *_: t.Any) -> None:
@@ -128,20 +142,7 @@ class Sqlite3Store(ResultStore[Request, Response]):
         ) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA busy_timeout=5000")
-            conn.execute(
-                textwrap.dedent("""\
-                CREATE TABLE IF NOT EXISTS result (
-                    task_id TEXT PRIMARY KEY,
-                    name TEXT,
-                    input BLOB,
-                    status TEXT,
-                    result BLOB,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                    completed_at TIMESTAMP DEFAULT NULL
-                )
-                """)
-            )
+            conn.execute(cls.CREATE_TABLE)
             conn.commit()
 
     async def new_entry(self, name: str, input: Request) -> str:

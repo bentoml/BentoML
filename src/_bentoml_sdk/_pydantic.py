@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import types
 import typing as t
 
 from pydantic._internal import _known_annotated_metadata
@@ -196,8 +197,12 @@ CUSTOM_PREPARE_METHODS = [
     pil_prepare_pydantic_annotations,
 ]
 
-SUPPORTED_CONTAINER_TYPES = [
-    t.Union,
+UNION_TYPES: tuple[t.Any, ...] = (t.Union,)
+if hasattr(types, "UnionType"):
+    UNION_TYPES = (*UNION_TYPES, types.UnionType)
+
+SUPPORTED_CONTAINER_TYPES: list[t.Any] = [
+    *UNION_TYPES,
     list,
     t.List,
     dict,
@@ -224,7 +229,10 @@ def patch_annotation(
             if extras:
                 ann = te.Annotated[(ann, *extras)]
             patched_args.append(ann)
-        return origin[tuple(patched_args)], list(metadata)
+        # types.UnionType (X | Y) is not subscriptable on Python 3.10-3.13;
+        # reconstruct via typing.Union.
+        container = t.Union if origin in UNION_TYPES else origin
+        return container[tuple(patched_args)], list(metadata)
 
     if is_annotated(annotation):
         source, *annotations = args

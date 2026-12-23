@@ -4,6 +4,7 @@ import collections
 import datetime
 import logging
 import logging.config
+import threading
 import typing as t
 from pathlib import Path
 
@@ -47,6 +48,22 @@ formatters:
     format: "()"
     validate: false
 """
+
+_config_lock = threading.Lock()
+# rendered logging config -> (data logger, schema logger)
+_loggers: dict[str, tuple[logging.Logger, logging.Logger]] = {}
+
+
+def _private_logger(name: str) -> logging.Logger:
+    """
+    Copy a configured logger. Every monitor configures the same logger names,
+    so the handlers of the shared logger belong to the latest monitor only.
+    """
+    shared = logging.getLogger(name)
+    logger = logging.Logger(name, shared.level)
+    logger.parent, logger.propagate = shared.parent, shared.propagate
+    logger.handlers, logger.filters = shared.handlers[:], shared.filters[:]
+    return logger
 
 
 class DefaultMonitor(MonitorBase["JSONSerializable"]):
@@ -107,9 +124,15 @@ class DefaultMonitor(MonitorBase["JSONSerializable"]):
                 f"Error loading logging config from {self.log_config_file}: {e}"
             ) from e
 
-        logging.config.dictConfig(logging_config)
-        self.data_logger = logging.getLogger("bentoml_monitor_data")
-        self.schema_logger = logging.getLogger("bentoml_monitor_schema")
+        with _config_lock:
+            # dictConfig closes all existing handlers, so apply each config once
+            if logging_config_yaml not in _loggers:
+                logging.config.dictConfig(logging_config)
+                _loggers[logging_config_yaml] = (
+                    _private_logger("bentoml_monitor_data"),
+                    _private_logger("bentoml_monitor_schema"),
+                )
+            self.data_logger, self.schema_logger = _loggers[logging_config_yaml]
 
     def export_schema(self, columns_schema: dict[str, dict[str, str]]) -> None:
         """

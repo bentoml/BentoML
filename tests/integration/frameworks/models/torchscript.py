@@ -15,15 +15,15 @@ framework = bentoml.torchscript
 
 backward_compatible = True
 
-test_x_nda = np.array([[1] * 5])
+test_x_nda = np.array([[1] * 5], dtype=np.float32)
 test_x_df = pd.DataFrame(test_x_nda)
-test_x = torch.Tensor(test_x_nda, device="cpu")
+test_x = torch.tensor(test_x_nda, device="cpu")
 
 test_x_list = [test_x_nda, test_x_df, test_x]
 
 
 if torch.cuda.is_available():
-    test_x_list.append(torch.Tensor(test_x_nda, device="cuda"))
+    test_x_list.append(torch.tensor(test_x_nda, device="cuda"))
 
 
 def generate_models():

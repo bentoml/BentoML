@@ -90,9 +90,9 @@ def make_pytorch_runnable_method(
 
         def _mapping(item: T) -> torch.Tensor | T:
             if LazyType["ext.NpNDArray"]("numpy.ndarray").isinstance(item):
-                return torch.Tensor(item, device=self.device_id)
+                return torch.tensor(item, device=self.device_id)
             if LazyType["ext.PdDataFrame"]("pandas.DataFrame").isinstance(item):
-                return torch.Tensor(item.to_numpy(), device=self.device_id)
+                return torch.tensor(item.to_numpy(), device=self.device_id)
             if LazyType["torch.Tensor"]("torch.Tensor").isinstance(item):
                 return item.to(self.device_id)
             else:

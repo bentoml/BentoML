@@ -305,7 +305,7 @@ def get_runnable(bento_model: bentoml.Model) -> type[bentoml.legacy.Runnable]:
 
             def mapping(item: ext.NpNDArray | torch.Tensor) -> t.Any:
                 if LazyType["ext.NpNDArray"]("numpy.ndarray").isinstance(item):
-                    return torch.Tensor(item, device=self.device_id)
+                    return torch.tensor(item, device=self.device_id)
                 elif isinstance(item, torch.Tensor):
                     return item.to(self.device_id)
                 else:

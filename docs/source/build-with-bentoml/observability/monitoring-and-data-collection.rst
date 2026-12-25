@@ -328,7 +328,7 @@ In the ``@bentoml.service`` decorator, add the ``space_key`` and ``api_key`` to 
     class Summarization:
       # Service implementation code
 
-For more information about available Arize parameters, see `the Arize documentation <https://docs.arize.com/arize/api-reference/python-sdk/arize.log>`_.
+For more information about available Arize parameters, see `the Arize documentation <https://arize.com/docs/>`_.
 
 For deployment, the plugin should also be installed in your runtime environment:
 

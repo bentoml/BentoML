@@ -17,6 +17,8 @@ env:
   LINES: 120
   COLUMNS: 120
   BENTOML_DO_NOT_TRACK: True
+  # virtualenv no longer creates Python 3.9 environments. Use the target interpreter's venv.
+  NOX_DEFAULT_VENV_BACKEND: venv
   PYTEST_PLUGINS: bentoml.testing.pytest.plugin
 # https://docs.github.com/en/actions/using-workflows/workflow-syntax-for-github-actions#defaultsrun
 defaults:

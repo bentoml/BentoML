@@ -694,16 +694,12 @@ class _AsyncWrapper(_Wrapper):
                 *args: t.Any, **kwargs: t.Any
             ) -> t.AsyncGenerator[t.Any, None]:
                 gen = func(*args, **kwargs)
-                next_fun = gen.__next__
+                end = object()
                 while True:
-                    try:
-                        yield await anyio.to_thread.run_sync(next_fun)
-                    except StopIteration:
+                    chunk = await anyio.to_thread.run_sync(next, gen, end)
+                    if chunk is end:
                         break
-                    except RuntimeError as e:
-                        if "raised StopIteration" in str(e):
-                            break
-                        raise
+                    yield chunk
 
             return wrapped_gen
         else:

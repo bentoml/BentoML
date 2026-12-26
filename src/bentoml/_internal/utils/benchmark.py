@@ -56,7 +56,7 @@ class DynamicBucketMerge:
     def put(self, timestamp, num):
         timestamp = timestamp / self.sample_range
         ver = int(timestamp * self.bucket_num // 1)
-        i = int(timestamp % 1 * self.bucket_num // 1)
+        i = ver % self.bucket_num
         if ver > self.bucket_ver[i]:
             self.bucket_ver[i], self.bucket[i], self.bucket_sample[i] = ver, num, 1
         else:

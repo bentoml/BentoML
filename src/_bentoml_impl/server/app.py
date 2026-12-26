@@ -811,15 +811,12 @@ class ServiceAppFactory(BaseAppFactory):
 
             async def inner() -> t.AsyncGenerator[t.Any, None]:
                 gen = func(*call_args, **call_kwargs)
+                end = object()
                 while True:
-                    try:
-                        yield await self._to_thread(next, gen)
-                    except StopIteration:
+                    chunk = await self._to_thread(next, gen, end)
+                    if chunk is end:
                         break
-                    except RuntimeError as e:
-                        if "StopIteration" in str(e):
-                            break
-                        raise
+                    yield chunk
 
             output = inner()
         else:

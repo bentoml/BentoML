@@ -93,6 +93,42 @@ async def test_service_instantiate_to_async():
     ]
 
 
+@pytest.fixture
+def token_service():
+    @bentoml.service(metrics={"enabled": False})
+    class TokenService:
+        @bentoml.api
+        def stream(self, tokens: list[str], count: int) -> Generator[str, None, None]:
+            pending = iter(tokens)
+            for _ in range(count):
+                yield next(pending)
+
+    return TokenService
+
+
+@pytest.mark.asyncio
+async def test_to_async_stream_propagates_generator_error(token_service):
+    stream = token_service().to_async.stream(["first"], 2)
+    assert await stream.__anext__() == "first"
+    with pytest.raises(RuntimeError) as exc:
+        await stream.__anext__()
+    assert isinstance(exc.value.__cause__, StopIteration)
+
+
+def test_stream_error_before_first_yield(token_service):
+    with TestClient(token_service.to_asgi()) as client:
+        empty = client.post("/stream", json={"tokens": [], "count": 0})
+        assert empty.status_code == 200
+        assert empty.content == b""
+
+        normal = client.post("/stream", json={"tokens": ["", "ok"], "count": 2})
+        assert normal.status_code == 200
+        assert normal.text == "ok"
+
+        failed = client.post("/stream", json={"tokens": [], "count": 1})
+        assert failed.status_code == 500
+
+
 def test_api_decorator_numpy():
     @bentoml.api
     def numpy_func(

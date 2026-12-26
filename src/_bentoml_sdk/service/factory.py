@@ -198,7 +198,7 @@ class Service(t.Generic[T_co]):
             raise BentoMLException(f"Service {attr_name} not found")
         if path:
             return dependent.on.find_dependent_by_path(path)
-        return dependent
+        return dependent.on
 
     def find_dependent_by_name(self, name: str) -> Service[t.Any]:
         """Find a service by name"""

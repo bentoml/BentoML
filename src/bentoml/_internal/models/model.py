@@ -10,6 +10,7 @@ import tempfile
 import typing as t
 import weakref
 from datetime import datetime
+from datetime import timedelta
 from datetime import timezone
 from pathlib import Path
 from sys import version_info as pyver
@@ -632,7 +633,12 @@ class ModelInfo:
     def dump(self, stream: None = None) -> None: ...
 
     def dump(self, stream: IO[str] | None = None) -> io.BytesIO | None:
-        return yaml.safe_dump(self.to_dict(), stream=stream, sort_keys=False)  # type: ignore (bad yaml types)
+        return yaml.dump(
+            self.to_dict(),
+            stream=stream,
+            Dumper=_ModelInfoDumper,
+            sort_keys=False,
+        )  # type: ignore (bad yaml types)
 
     @classmethod
     def from_yaml_file(cls, stream: t.IO[t.Any]) -> ModelInfo:
@@ -714,6 +720,17 @@ def copy_model(
     model = src_model_store.get(model_tag)
     model.save(target_model_store)
     return True
+
+
+class _ModelInfoDumper(yaml.SafeDumper):
+    pass
+
+
+def _represent_timedelta(dumper: yaml.SafeDumper, data: timedelta) -> yaml.ScalarNode:
+    return dumper.represent_float(data.total_seconds())
+
+
+_ModelInfoDumper.add_representer(timedelta, _represent_timedelta)
 
 
 def _ModelInfo_dumper(dumper: yaml.Dumper, info: ModelInfo) -> yaml.Node:

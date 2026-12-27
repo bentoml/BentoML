@@ -8,16 +8,20 @@ import yaml
 from bentoml._internal.models.model import ModelInfo
 
 
-def test_model_info_dump_serializes_timedelta_metadata():
-    info = ModelInfo.__new__(ModelInfo)
-    info.to_dict = lambda: {  # type: ignore[method-assign]
-        "name": "training",
-        "version": "v1",
-        "metadata": {
-            "elapsed": timedelta(seconds=1.25),
-            "nested": {"durations": [timedelta(days=1, seconds=2), timedelta(0)]},
+def test_model_info_dump_serializes_timedelta_metadata(monkeypatch):
+    monkeypatch.setattr(
+        ModelInfo,
+        "to_dict",
+        lambda self: {
+            "name": "training",
+            "version": "v1",
+            "metadata": {
+                "elapsed": timedelta(seconds=1.25),
+                "nested": {"durations": [timedelta(days=1, seconds=2), timedelta(0)]},
+            },
         },
-    }
+    )
+    info = ModelInfo.__new__(ModelInfo)
 
     stream = io.StringIO()
     info.dump(stream)
@@ -27,13 +31,17 @@ def test_model_info_dump_serializes_timedelta_metadata():
     assert loaded["metadata"]["nested"]["durations"] == [86402.0, 0.0]
 
 
-def test_model_info_dump_returns_string_with_timedelta():
+def test_model_info_dump_returns_string_with_timedelta(monkeypatch):
+    monkeypatch.setattr(
+        ModelInfo,
+        "to_dict",
+        lambda self: {
+            "name": "training",
+            "version": "v1",
+            "metadata": {"elapsed": timedelta(milliseconds=500)},
+        },
+    )
     info = ModelInfo.__new__(ModelInfo)
-    info.to_dict = lambda: {  # type: ignore[method-assign]
-        "name": "training",
-        "version": "v1",
-        "metadata": {"elapsed": timedelta(milliseconds=500)},
-    }
 
     dumped = info.dump()
     assert isinstance(dumped, str)

@@ -1,3 +1,4 @@
+import json
 from typing import Annotated
 
 import pandas as pd
@@ -20,3 +21,20 @@ def test_serialize_dataframe_nat_as_null(orient):
     else:
         assert result == {"date": [date, None], "id": ["0007", "0008"]}
     assert frame["date"].iloc[1] is pd.NaT
+
+
+@pytest.mark.parametrize("orient", ["records", "columns"])
+def test_serialize_nested_dataframe_nat_as_null(orient):
+    populated = pd.Timestamp("2026-12-01", tz="UTC")
+    dates = [populated, pd.NaT]
+    frame = pd.DataFrame({"payload": [{"dates": dates}]})
+    adapter = TypeAdapter(Annotated[pd.DataFrame, DataframeSchema(orient=orient)])
+
+    result = json.loads(adapter.dump_json(frame))
+
+    payload = {"dates": ["2026-12-01T00:00:00Z", None]}
+    if orient == "records":
+        assert result == [{"payload": payload}]
+    else:
+        assert result == {"payload": [payload]}
+    assert dates[1] is pd.NaT

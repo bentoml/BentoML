@@ -284,7 +284,7 @@ def _validate_metadata_entry(entry: MetadataType) -> MetadataType:
         entry = entry.to_timestamp().to_pydatetime()  # type: ignore (LazyType)
     elif LazyType("pandas", "Interval").isinstance(entry):
         entry = (entry.left, entry.right)  # type: ignore (LazyType)
-        _validate_metadata_entry(entry)
+        entry = _validate_metadata_entry(entry)
     elif not isinstance(
         entry, (str, bytes, bool, int, float, complex, datetime, date, time, timedelta)
     ):

@@ -6,6 +6,7 @@ import time
 from sys import version_info as pyver
 from typing import TYPE_CHECKING
 
+import pandas as pd
 import pytest
 
 import bentoml
@@ -32,6 +33,17 @@ def createfile(filepath: str) -> str:
 TEST_MODEL_CONTEXT = ModelContext(
     framework_name="testing", framework_versions={"testing": "v1"}
 )
+
+
+def test_model_interval_metadata(tmp_path: "Path"):
+    store = ModelStore(str(tmp_path))
+    bucket = pd.cut([2], bins=[0, 5])[0]
+    with bentoml.models.create(
+        "bucket", metadata={"interval": bucket}, _model_store=store
+    ) as model:
+        tag = model.tag
+
+    assert store.get(tag).info.metadata["interval"] == [0, 5]
 
 
 def test_models(tmpdir: "Path"):

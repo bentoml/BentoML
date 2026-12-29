@@ -37,6 +37,34 @@ async def _check_health(client: aiohttp.ClientSession, health_endpoint: str) -> 
         return False
 
 
+async def _stop_process(proc: Process) -> None:
+    if proc.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            proc.terminate()
+    try:
+        await asyncio.wait_for(proc.wait(), timeout=30.0)
+    except asyncio.TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        await proc.wait()
+
+
+async def _drain_process(proc: Process) -> asyncio.CancelledError | None:
+    # AnyIO shields its own cancellation scopes. A separate task also keeps
+    # native asyncio cancellation from interrupting the terminate/wait/kill path.
+    with anyio.CancelScope(shield=True):
+        cleanup = asyncio.create_task(_stop_process(proc))
+        cancellation = None
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError as exc:
+                if cancellation is None:
+                    cancellation = exc
+        cleanup.result()
+        return cancellation
+
+
 def create_proxy_app(service: Service[t.Any]) -> Starlette:
     """A reverse-proxy that forwards all requests to the HTTP server started
     by the custom command.
@@ -87,17 +115,18 @@ def create_proxy_app(service: Service[t.Any]) -> Starlette:
                 cmd = [expand_envs(c) for c in cmd]
                 logger.info("Running service with command: %s", " ".join(cmd))
                 proc = await anyio.open_process(cmd, stdout=None, stderr=None)
-            while proc is None or proc.returncode is None:
-                if await _check_health(client, health_endpoint):
-                    break
-                await anyio.sleep(0.5)
-            else:
-                raise RuntimeError(
-                    "Service process exited before becoming healthy, see the error above"
-                )
-
-            app.state.client = client
+            failed = False
             try:
+                while proc is None or proc.returncode is None:
+                    if await _check_health(client, health_endpoint):
+                        break
+                    await anyio.sleep(0.5)
+                else:
+                    raise RuntimeError(
+                        "Service process exited before becoming healthy, see the error above"
+                    )
+
+                app.state.client = client
                 state = {
                     "proc": proc,
                     "client": await stack.enter_async_context(
@@ -106,14 +135,15 @@ def create_proxy_app(service: Service[t.Any]) -> Starlette:
                 }
                 service.context.state.update(state)
                 yield state
+            except BaseException:
+                failed = True
+                raise
             finally:
                 if proc is not None:
-                    proc.terminate()
-                    try:
-                        await asyncio.wait_for(proc.wait(), timeout=30.0)
-                    except asyncio.TimeoutError:
-                        proc.kill()
-                        await proc.wait()
+                    cancellation = await _drain_process(proc)
+                    # Keep the original startup/serving exception, if any.
+                    if cancellation is not None and not failed:
+                        raise cancellation
 
     assert service.has_custom_command(), "Service does not have custom command"
     app = fastapi.FastAPI(lifespan=lifespan)

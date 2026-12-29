@@ -120,8 +120,12 @@ class Image:
         file_path = resolve_user_filepath(file_path, None)
         with Path(file_path).open("rb") as f:
             pyproject_toml = tomllib.load(f)
-        dependencies = pyproject_toml.get("project", {}).get("dependencies", {})
-        return self.python_packages(*dependencies)
+        dependencies = pyproject_toml.get("project", {}).get("dependencies", [])
+        if dependencies:
+            return self.python_packages(*dependencies)
+        # Empty dependency lists are valid; freeze still installs BentoML later.
+        self._after_pip_install = True
+        return self
 
     def uv_lock(self) -> t.Self:
         self._uv_lock = True

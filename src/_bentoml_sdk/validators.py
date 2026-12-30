@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import fnmatch
 import functools
 import io
@@ -45,18 +46,18 @@ else:
 
 T = t.TypeVar("T")
 
-# This is an internal global state that is True when the model is being serialized for arrow
-__in_arrow_serialization__ = False
+_in_arrow_serialization = contextvars.ContextVar(
+    "in_arrow_serialization", default=False
+)
 
 
 @contextlib.contextmanager
 def arrow_serialization():
-    global __in_arrow_serialization__
-    __in_arrow_serialization__ = True
+    token = _in_arrow_serialization.set(True)
     try:
         yield
     finally:
-        __in_arrow_serialization__ = False
+        _in_arrow_serialization.reset(token)
 
 
 class PILImageEncoder:
@@ -234,7 +235,7 @@ class TensorSchema:
                 numpy_array = arr.cpu().numpy()
             else:
                 numpy_array = arr.numpy()
-        if __in_arrow_serialization__:
+        if _in_arrow_serialization.get():
             numpy_array = numpy_array.flatten()
         if info.mode_is_json():
             return numpy_array.tolist()

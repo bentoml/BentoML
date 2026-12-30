@@ -255,10 +255,8 @@ class TensorSchema:
     def validate(self, obj: t.Any) -> t.Any:
         arr: t.Any
         if self.format == "numpy-array":
-            if isinstance(obj, np.ndarray):
-                return obj
-            arr = np.array(obj, dtype=self.framework_dtype)
-            if self.shape is not None:
+            arr = np.asanyarray(obj, dtype=self.framework_dtype)
+            if self.shape is not None and arr.shape != self.shape:
                 arr = arr.reshape(self.shape)
             return arr
         elif self.format == "tf-tensor":
@@ -270,7 +268,9 @@ class TensorSchema:
             if isinstance(obj, torch.Tensor):
                 return obj
             if isinstance(obj, np.ndarray):
-                return torch.from_numpy(obj)
+                if self.shape is not None:
+                    obj = obj.reshape(self.shape)
+                return torch.as_tensor(obj, dtype=self.framework_dtype, device="cpu")
             arr = torch.tensor(obj, dtype=self.framework_dtype)
             if self.shape is not None:
                 arr = arr.reshape(self.shape)

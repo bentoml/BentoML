@@ -39,6 +39,15 @@ services:
       format:
         trace_id: 032x
         span_id: 016x
+    otlp: # export all server logs to an OpenTelemetry collector
+      enabled: false
+      protocol: http
+      endpoint: ~
+      headers: ~
+      timeout: ~
+      compression: ~
+      certificate_file: ~
+      insecure: ~
   ssl:
     enabled: false
     certfile: ~
@@ -52,6 +61,8 @@ services:
     host: 0.0.0.0
     port: 3000
     proxy_port: 8000
+    # give each worker its own SO_REUSEPORT socket so that the kernel balances connections between them (Linux only)
+    reuse_port: false
     cors:
       enabled: false
       access_control_allow_origins: ~

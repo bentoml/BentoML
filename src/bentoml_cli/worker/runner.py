@@ -91,8 +91,10 @@ def main(
     server_context.worker_index = worker_id
 
     from bentoml._internal.log import configure_server_logging
+    from bentoml._internal.utils.supervisor import exit_with_supervisor
 
     configure_server_logging()
+    exit_with_supervisor()
 
     import uvicorn
 

@@ -106,6 +106,7 @@ class Job(t.Generic[T_IN, T_OUT]):
     data: T_IN
     future: asyncio.Future[T_OUT | Exception]
     dispatch_time: float = 0
+    batch_key: t.Hashable = None
 
 
 class CorkDispatcher(t.Generic[T_IN, T_OUT]):
@@ -129,6 +130,7 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
         fallback: t.Callable[[], T_OUT],
         get_batch_size: t.Callable[[T_IN], int] = lambda x: x.sample.batch_size,
         batch_dim: tuple[int, int] = (0, 0),
+        get_batch_key: t.Callable[[T_IN], t.Hashable] | None = None,
     ) -> None:
         ...
         """
@@ -139,6 +141,8 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
             * get_batch_size: callable to get batch size from inputs
             * batch_dim: tuple of (input_dim, output_dim) of batch
             * fallback: callable to return fallback result
+            * get_batch_key: callable to get the batch key from inputs, only inputs with the
+                same key are batched together. All inputs can be batched together if not given
         raises:
             * all possible exceptions the decorated function has
         """
@@ -153,6 +157,7 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
         )  # TODO(bojiang): maxlen
         self.get_batch_size = get_batch_size
         self.batch_dim = batch_dim
+        self.get_batch_key = get_batch_key
         # at most 1 batch can be processed at the same time
         self._sema = shared_sema if shared_sema else NonBlockSema(1)
 
@@ -233,7 +238,7 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
                     b = self.optimizer.o_b
 
                     if (
-                        n < training_batch_size
+                        self._next_batch_info()[0] < training_batch_size
                         and (training_batch_size * a + b) + w0 <= wait
                     ):
                         await asyncio.sleep(self.TICKET_INTERVAL)
@@ -288,14 +293,16 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
                 async with self._wake_event:  # block until there's any request in queue
                     await self._wake_event.wait_for(self._queue.__len__)
 
-                n = len(self._queue)
+                # requests with other batch keys can't join the next batch, so they must not
+                # affect the decision on when to dispatch it.
+                n, last_enqueue_time = self._next_batch_info()
                 dt = self.TICKET_INTERVAL
                 decay = 0.95  # the decay rate of wait time
                 now = time.time()
                 # the wait time of the first request
                 w0 = now - self._queue[0].enqueue_time
                 # the wait time of the last request
-                wn = now - self._queue[-1].enqueue_time
+                wn = now - last_enqueue_time
                 a = self.optimizer.o_a
                 b = self.optimizer.o_b
 
@@ -326,8 +333,14 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
 
     async def inbound_call(self, data: T_IN) -> T_OUT | Exception:
         now = time.time()
+        batch_key: t.Hashable = None
+        if self.get_batch_key is not None:
+            # Wrap it in a tuple, which compares the items by identity first. Otherwise a key like
+            # NaN is not equal to itself and the request would never be dispatched.
+            batch_key = (self.get_batch_key(data),)
+            hash(batch_key)  # fail this request early instead of the whole batch
         future: asyncio.Future[T_OUT | Exception] = self._loop.create_future()
-        input_info = Job(now, data, future)
+        input_info = Job(now, data, future, batch_key=batch_key)
         self._queue.append(input_info)
         async with self._wake_event:
             self._wake_event.notify_all()
@@ -370,13 +383,33 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
                         fut.cancel()
             self._sema.release()
 
+    def _next_batch_info(self) -> tuple[int, float]:
+        """
+        Return the number of queued requests that can be batched with the first one
+        (including itself), and the enqueue time of the last of them.
+        """
+        if self.get_batch_key is None:
+            return len(self._queue), self._queue[-1].enqueue_time
+        key = self._queue[0].batch_key
+        enqueue_times = [
+            job.enqueue_time for job in self._queue if job.batch_key == key
+        ]
+        return len(enqueue_times), enqueue_times[-1]
+
     def _get_inputs(
         self, num_batches: int | None = None
     ) -> t.Iterable[Job[T_IN, T_OUT]]:
         if num_batches is None:
             num_batches = self.max_batch_size
+        # The first request decides the key of the batch, so that a request is never starved
+        # by the others with a more popular key.
+        batch_key = self._queue[0].batch_key if self._queue else None
+        skipped: list[Job[T_IN, T_OUT]] = []
         batch_size = 0
         while len(self._queue) > 0 and batch_size < num_batches:
+            if self._queue[0].batch_key != batch_key:
+                skipped.append(self._queue.popleft())
+                continue
             try:
                 next_batch_size = self.get_batch_size(self._queue[0].data)
             except Exception:
@@ -396,6 +429,8 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
                 batch_size += chunk_size
                 self._queue.appendleft(second_job)
                 yield first_job
+        # put the skipped requests back in their original order
+        self._queue.extendleft(reversed(skipped))
 
     def split_job(
         self, job: Job[T_IN, T_OUT], split_indexes: list[int]

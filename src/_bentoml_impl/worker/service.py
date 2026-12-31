@@ -9,6 +9,9 @@ import click
 
 from .patch import patch_safetensor
 
+if t.TYPE_CHECKING:
+    import socket
+
 logger = logging.getLogger("bentoml.worker.service")
 
 
@@ -18,15 +21,45 @@ def get_model_preheat():
     return env_var not in ("0", "false", "False", "")
 
 
+def create_reuse_port_socket(host: str, port: int) -> socket.socket:
+    """Create a SO_REUSEPORT socket that is bound to the address but not listening.
+
+    The kernel only balances connections between listening sockets. Uvicorn starts
+    listening after the Service is initialized, so a worker that is still loading its
+    model doesn't receive any connection.
+    """
+    import socket
+
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        sock.bind((host, port))
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
 @click.command()
 @click.argument("bento_identifier", type=click.STRING, required=False, default=".")
 @click.option("--service-name", type=click.STRING, required=False, default="")
 @click.option(
     "--fd",
     type=click.INT,
-    required=True,
+    required=False,
+    default=None,
     help="File descriptor of the socket to listen on",
 )
+@click.option(
+    "--reuse-port",
+    is_flag=True,
+    default=False,
+    help="Listen on --host and --port with a SO_REUSEPORT socket owned by this worker, instead of on --fd",
+)
+@click.option("--host", type=click.STRING, default=None, help="Host IP to bind to")
+@click.option("--port", type=click.INT, default=None, help="Port to bind to")
 @click.option(
     "--runner-map",
     type=click.STRING,
@@ -123,7 +156,10 @@ def get_model_preheat():
 def main(
     bento_identifier: str,
     service_name: str,
-    fd: int,
+    fd: int | None,
+    reuse_port: bool,
+    host: str | None,
+    port: int | None,
     runner_map: str | None,
     backlog: int,
     worker_env: str | None,
@@ -150,6 +186,12 @@ def main(
     import psutil
     import uvicorn
 
+    if reuse_port:
+        if host is None or port is None:
+            raise click.UsageError("--reuse-port requires --host and --port")
+    elif fd is None:
+        raise click.UsageError("--fd is required unless --reuse-port is set")
+
     if worker_env:
         env_list: list[dict[str, t.Any]] = json.loads(worker_env)
         if worker_id is not None:
@@ -167,12 +209,15 @@ def main(
     from bentoml._internal.context import server_context
     from bentoml._internal.log import configure_server_logging
     from bentoml._internal.utils.args import set_arguments
+    from bentoml._internal.utils.otlp_logging import configure_otlp_logging
+    from bentoml._internal.utils.supervisor import exit_with_supervisor
     from bentoml._internal.utils.uri import join_paths
 
     if args:
         set_arguments(json.loads(args))
 
     configure_server_logging()
+    exit_with_supervisor()
     if runner_map:
         BentoMLContainer.remote_runner_mapping.set(
             t.cast(t.Dict[str, str], json.loads(runner_map))
@@ -205,6 +250,8 @@ def main(
         server_context.bento_version = service.bento.tag.version or "not available"
 
     asgi_app = service.to_asgi(is_main=server_context.service_type == "entry_service")
+    # the configuration of the service is injected by `to_asgi()`
+    configure_otlp_logging(BentoMLContainer.config.api_server.logging.get().get("otlp"))
 
     uvicorn_extra_options: dict[str, t.Any] = {}
     if ssl_version is not None:
@@ -238,8 +285,11 @@ def main(
         server_header=False,
         **uvicorn_extra_options,
     )
-    socket = socket.socket(fileno=fd)
-    uvicorn.Server(config).run(sockets=[socket])
+    if reuse_port:
+        sock = create_reuse_port_socket(t.cast(str, host), t.cast(int, port))
+    else:
+        sock = socket.socket(fileno=fd)
+    uvicorn.Server(config).run(sockets=[sock])
 
 
 if __name__ == "__main__":

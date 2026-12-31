@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+SYSTEM_ENDPOINTS = ("/metrics", "/healthz", "/livez", "/readyz")
+
 
 class BaseAppFactory(abc.ABC):
     _is_ready: bool = False

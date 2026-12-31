@@ -54,10 +54,12 @@ def main(fd: int, backlog: int):
     from bentoml._internal.configuration.containers import BentoMLContainer
     from bentoml._internal.context import server_context
     from bentoml._internal.log import configure_server_logging
+    from bentoml._internal.utils.supervisor import exit_with_supervisor
 
     server_context.service_type = "prom_server"
 
     configure_server_logging()
+    exit_with_supervisor()
 
     BentoMLContainer.development_mode.set(False)
     metrics_client = BentoMLContainer.metrics_client.get()

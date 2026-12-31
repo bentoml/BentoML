@@ -70,6 +70,43 @@ def _get_server_socket(
 _SERVICE_WORKER_SCRIPT = "_bentoml_impl.worker.service"
 
 
+def _should_reuse_port(num_workers: int) -> bool:
+    """Whether each API server worker should listen on its own SO_REUSEPORT socket."""
+    if not BentoMLContainer.config.api_server.http.get().get("reuse_port", False):
+        return False
+    if not sys.platform.startswith("linux"):
+        # Other platforms may define SO_REUSEPORT too, but they don't balance the
+        # connections between the sockets, one of them would receive everything.
+        logger.warning(
+            "'http.reuse_port' is only supported on Linux, workers will share one socket."
+        )
+        return False
+    return num_workers > 1
+
+
+def _reserve_reuse_port(host: str, port: int, family: int) -> socket.socket:
+    """Reserve the address that the workers will bind to with SO_REUSEPORT.
+
+    The returned socket is bound but never listens, so the kernel doesn't assign any
+    connection to it. It keeps the port reserved while no worker is running.
+    """
+    # SO_REUSEPORT would let two unrelated servers of the same user silently share the
+    # port, so make sure that it is free by binding without the option first.
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        probe.bind((host, port))
+
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        sock.bind((host, port))
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
 @inject
 def create_dependency_watcher(
     bento_identifier: str,
@@ -236,6 +273,7 @@ def serve_http(
     num_workers, worker_env = allocator.get_worker_env(svc)
     server_on_deployment(svc)
     uds_path = tempfile.mkdtemp(prefix="bentoml-uds-")
+    reserved_socket: socket.socket | None = None
     try:
         if not service_name and not development_mode:
             with contextlib.ExitStack() as port_stack:
@@ -294,15 +332,21 @@ def serve_http(
             raise BentoMLConfigException(f"Invalid host IP address: {host}") from e
         bento_args = BentoMLContainer.bento_arguments.get()
         env.update(worker_env)
-        sockets.append(
-            CircusSocket(
-                name=API_SERVER_NAME,
-                host=host,
-                port=port,
-                family=family,
-                backlog=backlog,
+        if _should_reuse_port(num_workers):
+            reserved_socket = _reserve_reuse_port(host, port, family)
+            port = reserved_socket.getsockname()[1]
+            socket_args = ["--reuse-port", "--host", host, "--port", str(port)]
+        else:
+            sockets.append(
+                CircusSocket(
+                    name=API_SERVER_NAME,
+                    host=host,
+                    port=port,
+                    family=family,
+                    backlog=backlog,
+                )
             )
-        )
+            socket_args = ["--fd", f"$(circus.sockets.{API_SERVER_NAME})"]
         if BentoMLContainer.ssl.enabled.get() and not ssl_certfile:
             raise BentoMLConfigException("ssl_certfile is required when ssl is enabled")
 
@@ -326,8 +370,7 @@ def serve_http(
             "-m",
             _SERVICE_WORKER_SCRIPT,
             bento_identifier,
-            "--fd",
-            f"$(circus.sockets.{API_SERVER_NAME})",
+            *socket_args,
             "--service-name",
             svc.name,
             "--backlog",
@@ -386,6 +429,8 @@ def serve_http(
             track_serve(svc, production=not development_mode)
         )
         arbiter.exit_stack.callback(shutil.rmtree, uds_path, ignore_errors=True)
+        if reserved_socket is not None:
+            arbiter.exit_stack.callback(reserved_socket.close)
         arbiter.start(
             cb=lambda _: (
                 logger.info(  # type: ignore
@@ -403,4 +448,6 @@ def serve_http(
         return Server(url=f"{scheme}://{log_host}:{port}", arbiter=arbiter)
     except Exception:
         shutil.rmtree(uds_path, ignore_errors=True)
+        if reserved_socket is not None:
+            reserved_socket.close()
         raise

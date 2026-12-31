@@ -122,11 +122,24 @@ _SERVICE_CONFIG = {
                 "span_id": str,
             },
         },
+        "otlp": {
+            "enabled": bool,
+            "protocol": s.And(str, s.Use(str.lower), validate_otlp_protocol),
+            "endpoint": s.Or(str, None),
+            "headers": s.Or(dict, None),
+            "timeout": s.Or(s.And(int, ensure_larger_than_zero), None),
+            "compression": s.Or(
+                s.And(str, lambda d: d in {"gzip", "none", "deflate"}), None
+            ),
+            "certificate_file": s.Or(str, None),
+            "insecure": s.Or(bool, None),
+        },
     },
     s.Optional("http"): {
         "host": s.And(str, is_valid_ip_address),
         "port": s.And(int, ensure_larger_than_zero),
         "proxy_port": s.And(int, ensure_larger_than_zero),
+        "reuse_port": bool,
         "cors": {
             "enabled": bool,
             "access_control_allow_origins": s.Or([str], str, None),

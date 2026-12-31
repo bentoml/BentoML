@@ -120,7 +120,7 @@ In this example, the ``summarize`` endpoint will be available at ``/v1/summarize
 
 - All API endpoints defined with ``@bentoml.api``
 - Mounted ASGI applications via ``@bentoml.asgi_app`` or ``mount_asgi_app()``
-- Health check endpoints (``/livez`` and ``/readyz``)
+- Health check and metrics endpoints (``/livez``, ``/readyz``, ``/healthz`` and ``/metrics``)
 
 For example, if you mount an ASGI application with ``@bentoml.asgi_app(app, path="/chat")`` and set ``path_prefix="/v1"`` on the Service, the application will be available at ``/v1/chat``.
 

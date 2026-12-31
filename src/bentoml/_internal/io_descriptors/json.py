@@ -70,6 +70,8 @@ class DefaultJsonEncoder(json.JSONEncoder):
         if LazyType["ext.PdSeries"]("pandas.Series").isinstance(o):
             return o.to_dict()  # type: ignore
         if LazyType["pydantic.BaseModel"]("pydantic.BaseModel").isinstance(o):
+            if pkg_version_info("pydantic")[0] >= 2:
+                return o.model_dump()
             obj_dict = o.dict()
             if "__root__" in obj_dict:
                 obj_dict = obj_dict.get("__root__")

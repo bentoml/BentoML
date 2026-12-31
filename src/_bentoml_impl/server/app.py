@@ -492,7 +492,11 @@ class ServiceAppFactory(BaseAppFactory):
     async def lifespan(self, app: Starlette) -> t.AsyncGenerator[None, None]:
         from starlette.applications import Starlette
 
+        from bentoml._internal.utils.otlp_logging import flush_server_logs
+
         async with contextlib.AsyncExitStack() as stack:
+            # run at last to include the logs of the shutdown hooks
+            stack.push_async_callback(flush_server_logs)
             await stack.enter_async_context(super().lifespan(app))
 
             await self.create_instance(app)

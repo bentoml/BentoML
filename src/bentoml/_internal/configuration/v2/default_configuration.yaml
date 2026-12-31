@@ -39,6 +39,15 @@ services:
       format:
         trace_id: 032x
         span_id: 016x
+    otlp: # export all server logs to an OpenTelemetry collector
+      enabled: false
+      protocol: http
+      endpoint: ~
+      headers: ~
+      timeout: ~
+      compression: ~
+      certificate_file: ~
+      insecure: ~
   ssl:
     enabled: false
     certfile: ~

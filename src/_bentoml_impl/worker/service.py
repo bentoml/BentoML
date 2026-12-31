@@ -209,6 +209,7 @@ def main(
     from bentoml._internal.context import server_context
     from bentoml._internal.log import configure_server_logging
     from bentoml._internal.utils.args import set_arguments
+    from bentoml._internal.utils.otlp_logging import configure_otlp_logging
     from bentoml._internal.utils.supervisor import exit_with_supervisor
     from bentoml._internal.utils.uri import join_paths
 
@@ -249,6 +250,8 @@ def main(
         server_context.bento_version = service.bento.tag.version or "not available"
 
     asgi_app = service.to_asgi(is_main=server_context.service_type == "entry_service")
+    # the configuration of the service is injected by `to_asgi()`
+    configure_otlp_logging(BentoMLContainer.config.api_server.logging.get().get("otlp"))
 
     uvicorn_extra_options: dict[str, t.Any] = {}
     if ssl_version is not None:

@@ -245,8 +245,20 @@ class TracingSchema(TypedDict, total=False):
     otlp: OTLPSchema
 
 
+class OTLPLoggingSchema(TypedDict, total=False):
+    enabled: bool
+    protocol: Literal["grpc", "http"]
+    endpoint: str
+    headers: Dict[str, str]
+    timeout: Posint
+    compression: Literal["gzip", "none", "deflate"]
+    certificate_file: str
+    insecure: bool
+
+
 class LoggingSchema(TypedDict, total=False):
     access: AccessLoggingSchema
+    otlp: OTLPLoggingSchema
 
 
 class EndpointsSchema(TypedDict, total=False):

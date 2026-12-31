@@ -69,6 +69,51 @@ Available logging parameters to provide control over what data is logged and how
   - ``trace_id``: Logs the trace identifier in a specified format, such as ``032x``.
   - ``span_id``: Logs the span identifier in a specified format, such as ``016x``.
 
+Export logs to OpenTelemetry
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+By default, server logs are only printed to the standard output. You can also export them to an `OpenTelemetry collector <https://opentelemetry.io/docs/collector/>`_ with the OpenTelemetry protocol (OTLP). First, install the dependencies:
+
+.. code-block:: bash
+
+	pip install "bentoml[tracing-otlp]"
+
+Then enable the exporter in your Service definition:
+
+.. code-block:: python
+
+	import bentoml
+
+	@bentoml.service(logging={
+	    "otlp": {
+	        "enabled": True,
+	        "protocol": "http",
+	        "endpoint": "http://localhost:4318/v1/logs",
+	    }
+	})
+	class MyService:
+	    # Service implementation
+
+All logs of the worker processes are exported, including access logs, exceptions with their stack traces, and the logs of your own code. They carry the identifiers of the current trace and span, so that you can find the logs of a specific request. The level of the loggers still applies. For example, only logs of the ``WARNING`` level and higher are exported for loggers outside of the ``bentoml`` namespace, unless you change their levels.
+
+Available parameters:
+
+- ``enabled``: Enables or disables the exporter. It defaults to ``False``.
+- ``protocol``: ``http`` (default) or ``grpc``.
+- ``endpoint``: The endpoint to send the logs to. For the ``http`` protocol, it must be the full URL including the path.
+- ``headers``: The headers to send with each export request, such as credentials.
+- ``timeout``: The timeout of each export request in seconds.
+- ``compression``: ``gzip``, ``deflate`` or ``none``.
+- ``certificate_file``: The path to the certificate file to verify the server's TLS credentials.
+- ``insecure``: Whether to disable TLS. It is only used by the ``grpc`` protocol.
+
+Parameters that are not set fall back to the `standard environment variables <https://opentelemetry.io/docs/languages/sdk-configuration/otlp-exporter/>`_, such as ``OTEL_EXPORTER_OTLP_ENDPOINT``.
+
+Like other configurations, it only applies to the Service that defines it. For :doc:`multiple Services </build-with-bentoml/distributed-services>`, enable it for each of them.
+
+Other logs
+^^^^^^^^^^
+
 To configure other logs, use the `default Python logging configuration <https://docs.python.org/3/howto/logging.html>`_. All BentoML logs are logged under the ``bentoml`` namespace.
 
 Library logging

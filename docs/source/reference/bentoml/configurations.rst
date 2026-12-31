@@ -239,6 +239,20 @@ By default, BentoML starts an HTTP server on port ``3000``. To change the port:
     class MyService:
         # Service implementation
 
+When a Service has multiple ``workers``, they accept connections from the same socket by default. The operating system doesn't distribute the connections evenly in this case, so some workers may be idle while others are overloaded. On Linux, set ``reuse_port`` to ``True`` to let each worker listen on its own socket with the ``SO_REUSEPORT`` option, and the kernel will balance the connections between them:
+
+.. code-block:: python
+
+    @bentoml.service(workers=4, http={"reuse_port": True})
+    class MyService:
+        # Service implementation
+
+Note that:
+
+- Connections are balanced instead of requests. All requests sent over the same keep-alive connection are handled by the same worker.
+- The server refuses connections until a worker is ready, instead of keeping them waiting.
+- It only applies to the entry Service, and has no effect on other platforms.
+
 You can configure `CORS <https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS>`_ settings if your Service needs to accept cross-origin requests. By default, CORS is disabled. If it is enabled, all fields under ``http.cors`` will be parsed to `CORSMiddleware <https://www.starlette.io/middleware/#corsmiddleware>`_. Here is an example:
 
 .. code-block:: python

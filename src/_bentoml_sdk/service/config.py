@@ -154,6 +154,7 @@ class HTTPSchema(TypedDict, total=False):
     host: IPvAnyAddress
     port: int
     proxy_port: int
+    reuse_port: bool
     cors: HTTPCorsSchema
     response: TypedDict("HTTPResponseSchema", {"trace_id": bool}, total=False)  # type: ignore
 

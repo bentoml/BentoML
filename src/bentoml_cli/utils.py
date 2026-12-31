@@ -65,23 +65,35 @@ def kwargs_transformers(
     return decorator(f)
 
 
+# Separators are literal and never overlap with the alphanumeric runs around them,
+# so matching stays linear in the length of the name.
+_IMAGE_PATH_COMPONENT = r"[a-z0-9]+(?:(?:\.|_{1,2}|-+)[a-z0-9]+)*"
+_IMAGE_PATH_PATTERN = re.compile(
+    rf"{_IMAGE_PATH_COMPONENT}(?:/{_IMAGE_PATH_COMPONENT})*"
+)
+_IMAGE_REGISTRY_PATTERN = re.compile(r"[a-zA-Z0-9]+(?:[.-]+[a-zA-Z0-9]+)*(?::[0-9]+)?")
+
+
+def _is_valid_image_name(name: str) -> bool:
+    first, slash, rest = name.partition("/")
+    # Same rule as the Docker CLI: the first component is a registry host only if
+    # it looks like one, e.g. "localhost:5000/image" or "ghcr.io/org/image".
+    if slash and ("." in first or ":" in first or first == "localhost"):
+        return bool(
+            _IMAGE_REGISTRY_PATTERN.fullmatch(first)
+            and _IMAGE_PATH_PATTERN.fullmatch(rest)
+        )
+    return bool(_IMAGE_PATH_PATTERN.fullmatch(name))
+
+
 def _validate_docker_tag(tag: str) -> str:
     from bentoml.exceptions import BentoMLException
 
-    if ":" in tag:
-        name, version = tag.split(":")[:2]
-    else:
+    name, sep, version = tag.rpartition(":")
+    if not sep or "/" in version:
+        # no tag given, the last colon (if any) belongs to a registry port
         name, version = tag, None
 
-    valid_name_pattern = re.compile(
-        r"""
-        ^(
-        [a-z0-9]+      # alphanumeric
-        (.|_{1,2}|-+)? # separators
-        )*$
-        """,
-        re.VERBOSE,
-    )
     valid_version_pattern = re.compile(
         r"""
         ^
@@ -92,7 +104,7 @@ def _validate_docker_tag(tag: str) -> str:
         re.VERBOSE,
     )
 
-    if not valid_name_pattern.match(name):
+    if not _is_valid_image_name(name):
         raise BentoMLException(
             f"Provided Docker Image tag {tag} is invalid. Name components may contain lowercase letters, digits and separators. A separator is defined as a period, one or two underscores, or one or more dashes."
         )

@@ -9,6 +9,7 @@ import aiohttp
 import anyio
 import httpx
 from pyparsing import cast
+from starlette.requests import ClientDisconnect
 from starlette.requests import Request
 
 from _bentoml_sdk import Service
@@ -134,25 +135,90 @@ def create_proxy_app(service: Service[t.Any]) -> Starlette:
         headers = dict(request.headers)
         headers.pop("host", None)
         stack = AsyncExitStack()
-        try:
-            resp = await stack.enter_async_context(
+        body_done = asyncio.Event()
+        client_disconnected = False
+
+        async def _stream_body() -> t.AsyncIterator[bytes]:
+            nonlocal client_disconnected
+            try:
+                async for chunk in request.stream():
+                    yield chunk
+            except ClientDisconnect:
+                client_disconnected = True
+                raise
+            finally:
+                body_done.set()
+
+        async def _watch_disconnect(
+            target: asyncio.Task[aiohttp.ClientResponse],
+        ) -> None:
+            nonlocal client_disconnected
+            await body_done.wait()
+            if client_disconnected or target.done():
+                return
+            while True:
+                message = await request.receive()
+                if message.get("type") == "http.disconnect":
+                    client_disconnected = True
+                    if not target.done():
+                        target.cancel()
+                    return
+
+        content_length = request.headers.get("content-length")
+        has_no_body = (
+            request.method in ("GET", "HEAD", "OPTIONS")
+            and not content_length
+            and "transfer-encoding" not in request.headers
+        ) or (content_length == "0" and "transfer-encoding" not in request.headers)
+        if has_no_body:
+            data: t.AsyncIterator[bytes] | None = None
+            body_done.set()
+        else:
+            data = _stream_body()
+
+        request_task = asyncio.create_task(
+            stack.enter_async_context(
                 client.request(
                     url=url,
                     method=request.method,
                     headers=headers,
-                    data=request.stream(),
+                    data=data,
                 )
             )
-        except aiohttp.ClientError as e:
-            logger.error("Client error occurred while proxying request: %s", str(e))
+        )
+        disconnect_task = asyncio.create_task(_watch_disconnect(request_task))
+        try:
+            resp = await request_task
+        except asyncio.CancelledError:
             await stack.aclose()
+            if client_disconnected:
+                return fastapi.Response(status_code=499)
+            raise
+        except ClientDisconnect:
+            await stack.aclose()
+            return fastapi.Response(status_code=499)
+        except aiohttp.ClientError as e:
+            await stack.aclose()
+            if client_disconnected or isinstance(e.__cause__, ClientDisconnect):
+                return fastapi.Response(status_code=499)
+            logger.error("Client error occurred while proxying request: %s", str(e))
             return fastapi.Response(
                 content="Upstream service unavailable.", status_code=503
             )
         except Exception:
-            logger.exception("Error occurred while proxying request")
             await stack.aclose()
+            if client_disconnected:
+                return fastapi.Response(status_code=499)
+            logger.exception("Error occurred while proxying request")
             return fastapi.Response(status_code=500)
+        finally:
+            disconnect_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await disconnect_task
+
+        if client_disconnected:
+            await stack.aclose()
+            return fastapi.Response(status_code=499)
 
         return StreamingResponse(
             resp.content.iter_any(),

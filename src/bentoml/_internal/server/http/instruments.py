@@ -145,11 +145,13 @@ class RunnerTrafficMetricsMiddleware:
         app: "ext.ASGIApp",
         namespace: str = "bentoml_runner",
         skip_paths: Sequence[str] = ("/metrics", "/healthz", "/livez", "/readyz"),
+        metrics_path: str = "/metrics",
     ):
         self.app = app
         self.namespace = namespace
         self._is_setup = False
         self.skip_paths = skip_paths
+        self.metrics_path = metrics_path
 
     @inject
     def _setup(
@@ -249,7 +251,7 @@ class RunnerTrafficMetricsMiddleware:
             await self.app(scope, receive, send)
             return
 
-        if scope["type"].startswith("http") and scope["path"] == "/metrics":
+        if scope["type"].startswith("http") and scope["path"] == self.metrics_path:
             await self.app(scope, receive, send)
             return
 

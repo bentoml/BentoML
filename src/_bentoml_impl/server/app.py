@@ -25,6 +25,7 @@ from _bentoml_sdk.service import set_current_service
 from bentoml._internal.container import BentoMLContainer
 from bentoml._internal.marshal.dispatcher import CorkDispatcher
 from bentoml._internal.resource import system_resources
+from bentoml._internal.server.base_app import SYSTEM_ENDPOINTS
 from bentoml._internal.server.base_app import BaseAppFactory
 from bentoml._internal.server.http_app import log_exception
 from bentoml._internal.types import LazyType
@@ -229,6 +230,11 @@ class ServiceAppFactory(BaseAppFactory):
         skip_paths = [self.service.config.get("endpoints", {}).get("livez", "/health")]
         if readyz_endpoint := self.service.config.get("endpoints", {}).get("readyz"):
             skip_paths.append(readyz_endpoint)
+        if self.service.path_prefix:
+            # The system endpoints are also served under the prefix
+            skip_paths.extend(
+                join_paths(self.service.path_prefix, path) for path in SYSTEM_ENDPOINTS
+            )
 
         if self.enable_metrics:
             from bentoml._internal.server.http.instruments import (
@@ -240,6 +246,7 @@ class ServiceAppFactory(BaseAppFactory):
                     RunnerTrafficMetricsMiddleware,
                     namespace=BentoMLContainer.api_server_config.metrics.namespace.get(),
                     skip_paths=[*access_log_config.skip_paths.get(), *skip_paths],
+                    metrics_path=join_paths(self.service.path_prefix, "/metrics"),
                 )
             )
 

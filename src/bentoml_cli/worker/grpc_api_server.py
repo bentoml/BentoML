@@ -106,10 +106,12 @@ def main(
     from bentoml._internal.configuration.containers import BentoMLContainer
     from bentoml._internal.context import server_context
     from bentoml._internal.log import configure_server_logging
+    from bentoml._internal.utils.supervisor import exit_with_supervisor
 
     server_context.service_type = "grpc_api_server"
     server_context.worker_index = worker_id
     configure_server_logging()
+    exit_with_supervisor()
 
     if worker_id is None:
         # worker ID is not set; this server is running in standalone mode

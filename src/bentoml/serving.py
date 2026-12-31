@@ -114,6 +114,12 @@ def create_watcher(
 ) -> Watcher:
     from circus.watcher import Watcher
 
+    from bentoml._internal.utils.supervisor import SUPERVISOR_PID_ENV
+
+    env: dict[str, str] = {
+        **(kwargs.pop("env", None) or {}),
+        SUPERVISOR_PID_ENV: str(os.getpid()),
+    }
     return Watcher(
         name=name,
         cmd=shlex.quote(cmd) if psutil.POSIX else cmd,
@@ -123,6 +129,7 @@ def create_watcher(
         use_sockets=use_sockets,
         graceful_timeout=86400,
         respawn=not running_inside_container(),
+        env=env,
         **kwargs,
     )
 

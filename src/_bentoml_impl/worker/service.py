@@ -167,12 +167,14 @@ def main(
     from bentoml._internal.context import server_context
     from bentoml._internal.log import configure_server_logging
     from bentoml._internal.utils.args import set_arguments
+    from bentoml._internal.utils.supervisor import exit_with_supervisor
     from bentoml._internal.utils.uri import join_paths
 
     if args:
         set_arguments(json.loads(args))
 
     configure_server_logging()
+    exit_with_supervisor()
     if runner_map:
         BentoMLContainer.remote_runner_mapping.set(
             t.cast(t.Dict[str, str], json.loads(runner_map))

@@ -52,11 +52,13 @@ def main(
     from bentoml._internal.context import server_context
     from bentoml._internal.log import configure_server_logging
     from bentoml._internal.utils.args import set_arguments
+    from bentoml._internal.utils.supervisor import exit_with_supervisor
 
     if args:
         set_arguments(json.loads(args))
 
     configure_server_logging()
+    exit_with_supervisor()
 
     if worker_id is not None:
         server_context.worker_index = worker_id

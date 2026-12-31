@@ -133,6 +133,7 @@ class ServiceAppFactory(BaseAppFactory):
                     AutoContainer.get_batch_size, batch_dim=method.batch_dim[0]
                 ),
                 batch_dim=method.batch_dim,
+                get_batch_key=method.batch_key,
             )
 
     @functools.cached_property

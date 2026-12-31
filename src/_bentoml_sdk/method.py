@@ -63,6 +63,10 @@ class APIMethod(t.Generic[P, R]):
     )
     max_batch_size: int = attrs.field(default=100, validator=attrs.validators.gt(1))
     max_latency_ms: int = 60000
+    batch_key: t.Callable[[t.Any], t.Hashable] | None = attrs.field(
+        default=None,
+        validator=attrs.validators.optional(attrs.validators.is_callable()),
+    )
     is_stream: bool = attrs.field(init=False)
     doc: str | None = attrs.field(init=False)
     ctx_param: str | None = attrs.field(init=False)

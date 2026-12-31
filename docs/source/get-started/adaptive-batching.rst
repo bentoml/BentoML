@@ -95,6 +95,7 @@ Other available parameters for adaptive batching:
 - ``batch_dim``: The batch dimension for both input and output, which can be a tuple or a single value. See :ref:`reference/bentoml/sdk:Service api` for more information.
 - ``max_batch_size``: The upper limit for the number of requests that can be grouped into a single batch. Set this parameter based on the available resources, like memory or GPU, to avoid overloading the system.
 - ``max_latency_ms``:  The upper limit, in milliseconds, for the end-to-end batch processing delay. The dispatcher will respect this value by predicting the time it takes to process the batch.
+- ``batch_key``: A function that decides which requests can be put in the same batch. See :ref:`batch-key` for more information.
 
 When you specify ``max_batch_size`` and ``max_latency_ms`` parameters, BentoML ensures that these constraints are respected, even as it dynamically adjusts batch sizes and processing intervals based on the adaptive batching algorithm. The algorithm's primary goal is to optimize both throughput (by batching requests together) and latency (by ensuring requests are processed within an acceptable time frame). However, it operates within the bounds set by these parameters.
 
@@ -103,6 +104,28 @@ When you specify ``max_batch_size`` and ``max_latency_ms`` parameters, BentoML e
     When using a synchronous endpoint in one Service to call a batchable endpoint in another Service, it sends only one request at a time and waits for a response before sending the next. This is due to the default concurrency of 1 for synchronous endpoints. To enable concurrent requests and allow batching, set the ``threads=N`` parameter in the ``@bentoml.service`` decorator.
 
 More BentoML examples with batchable APIs: `SentenceTransformers <https://github.com/bentoml/BentoSentenceTransformers>`_, `CLIP <https://github.com/bentoml/BentoClip>`_ and `ColPali <https://github.com/bentoml/BentoColPali>`_.
+
+.. _batch-key:
+
+Control which requests are batched together
+-------------------------------------------
+
+By default, any requests can be put in the same batch. This is not always efficient or possible. For example, when texts of very different lengths are batched together, the short ones are padded to the longest one and may take more time than being processed separately.
+
+Use ``batch_key`` to only batch similar requests together. It is a function that receives the batchable input of a request and returns a hashable key. Only requests with the same key are put in the same batch:
+
+.. code-block:: python
+
+    @bentoml.service
+    class Embedding:
+        # Batch texts by length: 0-127 characters, 128-255 characters, and so on
+        @bentoml.api(batchable=True, batch_key=lambda texts: max(map(len, texts)) // 128)
+        def embed(self, texts: list[str]) -> np.ndarray:
+            ...
+
+The function is called once for each request, with all the items sent by the client. The items of a request always have the same key.
+
+The dispatcher always serves the request that has been waiting the longest first, together with other waiting requests that have the same key. Therefore, requests with a rare key are not starved. However, batches become smaller as the number of distinct keys grows, so prefer a few coarse groups over many fine-grained ones.
 
 Handle multiple parameters
 --------------------------

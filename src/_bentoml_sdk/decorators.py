@@ -54,6 +54,7 @@ def api(
     batch_dim: int | tuple[int, int] = ...,
     max_batch_size: int = ...,
     max_latency_ms: int = ...,
+    batch_key: t.Callable[[t.Any], t.Hashable] | None = ...,
 ) -> t.Callable[[t.Callable[t.Concatenate[t.Any, P], R]], APIMethod[P, R]]: ...
 
 
@@ -68,6 +69,7 @@ def api(
     batch_dim: int | tuple[int, int] = 0,
     max_batch_size: int = 100,
     max_latency_ms: int = 60000,
+    batch_key: t.Callable[[t.Any], t.Hashable] | None = None,
 ) -> (
     APIMethod[P, R]
     | t.Callable[[t.Callable[t.Concatenate[t.Any, P], R]], APIMethod[P, R]]
@@ -85,6 +87,8 @@ def api(
         batch_dim: The batch dimension of the API.
         max_batch_size: The maximum batch size of the API.
         max_latency_ms: The maximum latency of the API.
+        batch_key: A function that takes the batchable input of a request and returns a hashable key.
+            Only requests with the same key are put in the same batch.
     """
 
     def wrapper(func: t.Callable[t.Concatenate[t.Any, P], R]) -> APIMethod[P, R]:
@@ -95,6 +99,7 @@ def api(
             "batch_dim": batch_dim,
             "max_batch_size": max_batch_size,
             "max_latency_ms": max_latency_ms,
+            "batch_key": batch_key,
         }
         if route is not None:
             params["route"] = route
@@ -156,6 +161,7 @@ def task(
     batch_dim: int | tuple[int, int] = ...,
     max_batch_size: int = ...,
     max_latency_ms: int = ...,
+    batch_key: t.Callable[[t.Any], t.Hashable] | None = ...,
 ) -> t.Callable[[t.Callable[t.Concatenate[t.Any, P], R]], APIMethod[P, R]]: ...
 
 
@@ -170,6 +176,7 @@ def task(
     batch_dim: int | tuple[int, int] = 0,
     max_batch_size: int = 100,
     max_latency_ms: int = 60000,
+    batch_key: t.Callable[[t.Any], t.Hashable] | None = None,
 ) -> (
     APIMethod[P, R]
     | t.Callable[[t.Callable[t.Concatenate[t.Any, P], R]], APIMethod[P, R]]
@@ -187,6 +194,8 @@ def task(
         batch_dim: The batch dimension of the API.
         max_batch_size: The maximum batch size of the API.
         max_latency_ms: The maximum latency of the API.
+        batch_key: A function that takes the batchable input of a request and returns a hashable key.
+            Only requests with the same key are put in the same batch.
     """
 
     def wrapper(func: t.Callable[t.Concatenate[t.Any, P], R]) -> APIMethod[P, R]:
@@ -197,6 +206,7 @@ def task(
             "batch_dim": batch_dim,
             "max_batch_size": max_batch_size,
             "max_latency_ms": max_latency_ms,
+            "batch_key": batch_key,
         }
         if route is not None:
             params["route"] = route

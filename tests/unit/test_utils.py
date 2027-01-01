@@ -75,3 +75,51 @@ async def test_sse():
     results = [data async for data in api_server_func()]
     expected_results = [data for data in test_datas]
     assert results == expected_results
+
+
+async def _collect_sse(chunks: list[str]) -> list[SSE]:
+    async def iterator() -> AsyncIterator[str]:
+        for chunk in chunks:
+            yield chunk
+
+    return [event async for event in SSE.from_iterator(iterator())]
+
+
+@pytest.mark.asyncio  # type: ignore
+async def test_sse_from_iterator_multiple_events_in_one_chunk():
+    # A proxy may coalesce several events into a single chunk; none of
+    # them may be dropped.
+    chunk = SSE(data="first").marshal() + SSE(data="second").marshal()
+    results = await _collect_sse([chunk, SSE(data="third").marshal()])
+    assert results == [SSE(data="first"), SSE(data="second"), SSE(data="third")]
+
+
+@pytest.mark.asyncio  # type: ignore
+async def test_sse_from_iterator_crlf_and_split_chunks():
+    # CRLF line endings, including a "\r\n" split across two chunks.
+    results = await _collect_sse(["data: hello\r", "\n\r\n", "data: world\r\n\r\n"])
+    assert results == [SSE(data="hello"), SSE(data="world")]
+
+
+@pytest.mark.asyncio  # type: ignore
+async def test_sse_from_iterator_char_by_char():
+    payload = SSE(data="a\nb", event="greeting", id="1", retry=100).marshal()
+    payload += SSE(data="").marshal()
+    results = await _collect_sse(list(payload))
+    assert results == [
+        SSE(data="a\nb", event="greeting", id="1", retry=100),
+        SSE(data=""),
+    ]
+
+
+@pytest.mark.asyncio  # type: ignore
+async def test_sse_from_iterator_ignores_comments_and_unknown_fields():
+    results = await _collect_sse(
+        [": heartbeat\n\n", "unknown: field\ndata:hello\nretry: soon\n\n"]
+    )
+    assert results == [SSE(data="hello")]
+
+
+def test_sse_marshal_rejects_newline_in_id():
+    with pytest.raises(Exception, match="SSE id should not contain new line"):
+        SSE(data="hello", id="a\ndata: injected").marshal()

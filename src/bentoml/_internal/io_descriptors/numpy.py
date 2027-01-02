@@ -19,6 +19,7 @@ from ..service.openapi.specification import Schema
 from ..types import LazyType
 from ..utils.http import set_cookies
 from ..utils.lazy_loader import LazyLoader
+from ..utils.ndarray import ndarray_to_list
 from .base import IODescriptor
 
 if t.TYPE_CHECKING:
@@ -416,7 +417,7 @@ class NumpyNdarray(
 
         if ctx is not None:
             res = Response(
-                json.dumps(obj.tolist()),
+                json.dumps(ndarray_to_list(obj)),
                 media_type=self._mime_type,
                 headers=ctx.response.metadata,  # type: ignore (bad starlette types)
                 status_code=ctx.response.status_code,
@@ -424,7 +425,9 @@ class NumpyNdarray(
             set_cookies(res, ctx.response.cookies)
             return res
         else:
-            return Response(json.dumps(obj.tolist()), media_type=self._mime_type)
+            return Response(
+                json.dumps(ndarray_to_list(obj)), media_type=self._mime_type
+            )
 
     def _from_sample(self, sample: ext.NpNDArray | t.Sequence[t.Any]) -> ext.NpNDArray:
         """

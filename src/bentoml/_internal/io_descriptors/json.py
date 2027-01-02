@@ -19,6 +19,7 @@ from ..types import LazyType
 from ..utils.cattr import bentoml_cattr
 from ..utils.http import set_cookies
 from ..utils.lazy_loader import LazyLoader
+from ..utils.ndarray import ndarray_to_list
 from ..utils.pkg import pkg_version_info
 from .base import IODescriptor
 
@@ -27,6 +28,7 @@ EXC_MSG = "'pydantic' must be installed to use 'pydantic_model'. Install with 'p
 if t.TYPE_CHECKING:
     from types import UnionType
 
+    import numpy as np
     import pydantic
     import pydantic.schema as schema
 
@@ -62,9 +64,9 @@ class DefaultJsonEncoder(json.JSONEncoder):
         if dataclasses.is_dataclass(o):
             return dataclasses.asdict(o)
         if LazyType["ext.NpNDArray"]("numpy.ndarray").isinstance(o):
-            return o.tolist()
+            return ndarray_to_list(o)
         if LazyType["ext.NpGeneric"]("numpy.generic").isinstance(o):
-            return o.item()
+            return ndarray_to_list(np.asarray(o))
         if LazyType["ext.PdDataFrame"]("pandas.DataFrame").isinstance(o):
             return o.to_dict()  # type: ignore
         if LazyType["ext.PdSeries"]("pandas.Series").isinstance(o):

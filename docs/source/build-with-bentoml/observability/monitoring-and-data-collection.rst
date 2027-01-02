@@ -201,7 +201,7 @@ Available fields for ``monitoring``:
 
 - ``enabled``:  Whether monitoring is enabled for the Service. Setting it to ``True`` allows BentoML to collect and log data based on the specified configurations.
 - ``type``: Specifies the type of monitoring system to use. The value ``default`` means the use of BentoML's built-in monitoring system, which collects data and logs it to files as shown in the previous section.
-- ``options``: A dictionary that allows you to customize the monitoring setup.
+- ``options``: A dictionary that allows you to customize the monitoring setup. The following fields must be nested under ``options``. BentoML logs a warning and ignores them if they are set directly under ``monitoring``.
 
   - ``log_config_file``: Specifies the path to a custom logging configuration file in YAML, which specifies logging behavior, such as log rotation policies, handlers, log formats, and log levels. The logging parameters should be set according to `the Python logging module's configuration schema <https://docs.python.org/3/library/logging.html>`_. If not provided, BentoML uses the default logging configuration, which is suitable for most use cases.
 
@@ -237,6 +237,9 @@ Available fields for ``monitoring``:
             format: "()"
             validate: false
 
+    .. note::
+
+        This file configures the loggers of the monitoring data. It is loaded when the first monitoring record is exported, not when the Service starts. To configure the loggers of your own code, see :doc:`/build-with-bentoml/observability/logging`.
 
   - ``log_path``: Defines the directory where monitoring logs will be stored, which is relative to the Service's running location. It defaults to ``monitoring``.
 

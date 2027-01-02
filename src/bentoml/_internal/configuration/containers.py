@@ -289,11 +289,12 @@ class _BentoMLContainerClass:
         api_server_config.workers,
     )
 
-    prometheus_multiproc_dir = providers.Factory[str](
-        os.path.join,
-        bentoml_home,
-        "prometheus_multiproc_dir",
-    )
+    @providers.Factory
+    @staticmethod
+    def prometheus_multiproc_dir(bentoml_home: str = Provide[bentoml_home]) -> str:
+        if path := os.getenv("PROMETHEUS_MULTIPROC_DIR"):
+            return os.path.realpath(os.path.expanduser(path))
+        return os.path.join(bentoml_home, "prometheus_multiproc_dir")
 
     @providers.SingletonFactory
     @staticmethod

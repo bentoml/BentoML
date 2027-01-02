@@ -134,6 +134,17 @@ You can customize the `duration bucket size <https://prometheus.io/docs/practice
 
 By default, BentoML provides optimized histogram buckets ranging from 5ms to 180s, carefully distributed to monitor both fast API calls and long-running LLM/GenAI inference requests. The buckets are strategically placed to cover key latency ranges: fast API calls (5ms-50ms), regular API calls (100ms-1s), long API calls (2.5s-10s), and LLM inference (30s-180s).
 
+Customize the metrics directory
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The worker processes of a Service share their metrics through files, which are stored in ``$BENTOML_HOME/prometheus_multiproc_dir`` by default. To store them elsewhere, for example when ``BENTOML_HOME`` is read-only or owned by another user, set the ``PROMETHEUS_MULTIPROC_DIR`` environment variable before starting the server:
+
+.. code-block:: bash
+
+    PROMETHEUS_MULTIPROC_DIR=/tmp/bentoml-metrics bentoml serve
+
+BentoML creates the directory if it does not exist, and deletes the metrics files of previous runs from it when the server starts. Use a different directory for each server running at the same time.
+
 Create custom metrics
 ---------------------
 

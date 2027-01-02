@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import platform
+import re
 import shlex
 import shutil
 import sys
@@ -49,6 +50,11 @@ PROMETHEUS_SERVER_NAME = "_prometheus_server"
 IS_WSL = "microsoft-standard" in platform.release()
 
 
+# The files written by prometheus_client in multiprocess mode, e.g. counter_123.db
+# and gauge_livesum_123.db
+_PROMETHEUS_DB_FILE = re.compile(r"(counter|gauge_[a-z]+|histogram|summary)_\d+\.db")
+
+
 @inject
 def ensure_prometheus_dir(
     directory: str = Provide[BentoMLContainer.prometheus_multiproc_dir],
@@ -57,26 +63,17 @@ def ensure_prometheus_dir(
 ) -> str:
     try:
         path = Path(directory)
-        if path.exists():
-            if not path.is_dir() or any(path.iterdir()):
-                if clean:
-                    shutil.rmtree(str(path))
-                    path.mkdir()
-                    return str(path.absolute())
-                else:
-                    raise RuntimeError(
-                        f"Prometheus multiproc directory {path} is not empty."
-                    )
-            else:
-                return str(path.absolute())
-        else:
-            path.mkdir(parents=True)
-            return str(path.absolute())
-    except shutil.Error as e:
-        if not use_alternative:
-            raise RuntimeError(
-                f"Failed to clean the Prometheus multiproc directory {directory}: {e}"
-            )
+        path.mkdir(parents=True, exist_ok=True)
+        # The directory can be chosen by users, so it may be a mount point that can't
+        # be recreated, or hold files of others. Only delete the stale metrics.
+        stale = [p for p in path.iterdir() if _PROMETHEUS_DB_FILE.fullmatch(p.name)]
+        if stale and not clean:
+            raise RuntimeError(f"Prometheus multiproc directory {path} is not empty.")
+        for file in stale:
+            file.unlink()
+        if not os.access(path, os.W_OK | os.X_OK):
+            raise PermissionError(f"{path} is not writable")
+        return str(path.absolute())
     except Exception as e:  # pylint: disable=broad-except
         if not use_alternative:
             raise RuntimeError(
@@ -84,8 +81,10 @@ def ensure_prometheus_dir(
             ) from None
     try:
         alternative = tempfile.mkdtemp()
-        logger.debug(
-            "Failed to create the Prometheus multiproc directory %s, using temporary alternative: %s",
+        logger.log(
+            # don't ignore the directory chosen by users silently
+            logging.WARNING if os.getenv("PROMETHEUS_MULTIPROC_DIR") else logging.DEBUG,
+            "Failed to use the Prometheus multiproc directory %s, using temporary alternative: %s",
             directory,
             alternative,
         )

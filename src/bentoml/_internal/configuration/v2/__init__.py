@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import logging
 import re
 import typing as t
 from copy import deepcopy
+from functools import lru_cache
 from numbers import Real
 
 import schema as s
@@ -16,6 +18,8 @@ from ..helpers import ensure_range
 from ..helpers import is_valid_ip_address
 from ..helpers import validate_otlp_protocol
 from ..helpers import validate_tracing_type
+
+logger = logging.getLogger(__name__)
 
 TRACING_CFG = {
     "exporter_type": s.Or(s.And(str, s.Use(str.lower), validate_tracing_type), None),
@@ -201,6 +205,34 @@ def migration(*, override_config: dict[str, t.Any]):
     return unflatten(override_config)
 
 
+MONITORING_KEYS = frozenset({"enabled", "type", "options"})
+
+
+@lru_cache(maxsize=None)  # the config is loaded several times in a process
+def _warn_misplaced_monitoring_options(
+    service: str | None, keys: tuple[str, ...]
+) -> None:
+    logger.warning(
+        "Ignoring unknown key(s) %s in the 'monitoring' config%s. Options of the monitor must be nested under 'options', for example: monitoring={'options': {'%s': ...}}",
+        ", ".join(map(repr, keys)),
+        f" of service '{service}'" if service else "",
+        keys[0],
+    )
+
+
+def _check_monitoring_config(service: str | None, config: t.Any) -> None:
+    # The schema ignores extra keys, so that a misplaced option would be dropped silently
+    # This runs before the schema validation, which reports the values of wrong types
+    if not isinstance(config, dict):
+        return
+    monitoring = t.cast("dict[str, t.Any]", config).get("monitoring")
+    if not isinstance(monitoring, dict):
+        return
+    monitoring = t.cast("dict[str, t.Any]", monitoring)
+    if unknown := monitoring.keys() - MONITORING_KEYS:
+        _warn_misplaced_monitoring_options(service, tuple(sorted(unknown)))
+
+
 def finalize_config(config: dict[str, t.Any]) -> dict[str, t.Any]:
     from ...utils import deep_merge
 
@@ -227,9 +259,11 @@ def finalize_config(config: dict[str, t.Any]) -> dict[str, t.Any]:
         if key in SERVICE_CFG_KEYS
     }
 
+    _check_monitoring_config(None, default_service_config)
     for svc, service_config in config["services"].items():
         if svc in SERVICE_CFG_KEYS:
             continue
+        _check_monitoring_config(svc, service_config)
         config["services"][svc] = deep_merge(
             deepcopy(default_service_config), service_config
         )

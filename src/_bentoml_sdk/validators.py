@@ -17,6 +17,7 @@ from pydantic_core import core_schema
 from starlette.datastructures import UploadFile
 
 from bentoml._internal.utils import dict_filter_none
+from bentoml._internal.utils.ndarray import ndarray_to_list
 
 from .typing_utils import is_file_like
 from .typing_utils import is_image_type
@@ -237,7 +238,7 @@ class TensorSchema:
         if __in_arrow_serialization__:
             numpy_array = numpy_array.flatten()
         if info.mode_is_json():
-            return numpy_array.tolist()
+            return ndarray_to_list(numpy_array)
         return numpy_array
 
     @property

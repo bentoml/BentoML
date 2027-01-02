@@ -247,10 +247,9 @@ class IOMixin:
                             obj_item = (
                                 cls(item) if issubclass(cls, IORootModel) else item
                             )
-                            for chunk in serde.serialize_model(
+                            yield serde.serialize_stream_item(
                                 t.cast(IODescriptor, obj_item)
-                            ).data:
-                                yield chunk
+                            )
                 except Exception:
                     logger.exception("Error while streaming response")
 
@@ -272,9 +271,9 @@ class IOMixin:
                             obj_item = (
                                 cls(item) if issubclass(cls, IORootModel) else item
                             )
-                            yield from serde.serialize_model(
+                            yield serde.serialize_stream_item(
                                 t.cast(IODescriptor, obj_item)
-                            ).data
+                            )
                 except Exception:
                     logger.exception("Error while streaming response")
 

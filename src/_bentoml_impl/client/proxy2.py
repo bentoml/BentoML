@@ -539,8 +539,30 @@ class AsyncClient(AbstractClient):
     async def _parse_stream_response(
         self, endpoint: ClientEndpoint, resp: aiohttp.ClientResponse
     ) -> t.AsyncGenerator[t.Any, None]:
-        async for data in resp.content.iter_chunked(1024 * 8):
+        if endpoint.output.get("type") == "string":
+            chunks = resp.content.iter_chunked(1024 * 8)
+        else:
+            chunks = self._iter_stream_items(resp)
+        async for data in chunks:
             yield self._deserialize_output(Payload((data,), resp.headers), endpoint)
+
+    @staticmethod
+    async def _iter_stream_items(
+        resp: aiohttp.ClientResponse,
+    ) -> t.AsyncGenerator[bytes, None]:
+        """Yield the serialized items of a stream.
+
+        The server sends each item in an HTTP chunk of its own. The boundaries must be
+        respected because one read can return several items, or only a part of one.
+        """
+        buffer = bytearray()
+        async for data, end_of_chunk in resp.content.iter_chunks():
+            buffer += data
+            if end_of_chunk and buffer:
+                yield bytes(buffer)
+                buffer.clear()
+        if buffer:  # not a chunked response
+            yield bytes(buffer)
 
     async def _parse_file_response(
         self, endpoint: ClientEndpoint, resp: aiohttp.ClientResponse

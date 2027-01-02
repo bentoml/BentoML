@@ -155,6 +155,9 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
         self.batch_dim = batch_dim
         # at most 1 batch can be processed at the same time
         self._sema = shared_sema if shared_sema else NonBlockSema(1)
+        # when the server last became free; queueing behind a running batch
+        # is not deliberate batching wait and must not be learned as such
+        self._server_free_since = 0.0
 
     def shutdown(self) -> None:
         if self._controller is not None:
@@ -352,8 +355,17 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
             _done = True
             self.optimizer.log_outbound(
                 n=len(inputs_info),
-                # fake wait as 0 for training requests
-                wait=_time_start - inputs_info[0].enqueue_time if not training else 0,
+                # fake wait as 0 for training requests; otherwise count the
+                # wait from when the server became free, if that is later
+                # than the arrival, so time queued behind a running batch
+                # during a burst is not learned as batching wait
+                wait=max(
+                    0.0,
+                    _time_start
+                    - max(inputs_info[0].enqueue_time, self._server_free_since),
+                )
+                if not training
+                else 0,
                 duration=time.time() - _time_start,
             )
         except Exception as e:  # pylint: disable=broad-except
@@ -368,6 +380,7 @@ class CorkDispatcher(t.Generic[T_IN, T_OUT]):
                     fut = input_info.future
                     if not fut.done():
                         fut.cancel()
+            self._server_free_since = time.time()
             self._sema.release()
 
     def _get_inputs(

@@ -338,8 +338,11 @@ class AsyncClient(AbstractClient):
     ) -> t.AsyncGenerator[t.Any, None]:
         resp = await self._call(endpoint, args, kwargs)
         assert inspect.isasyncgen(resp)
-        async for data in resp:
-            yield data
+        try:
+            async for data in resp:
+                yield data
+        finally:
+            await resp.aclose()
 
     async def _call(
         self,
@@ -539,8 +542,13 @@ class AsyncClient(AbstractClient):
     async def _parse_stream_response(
         self, endpoint: ClientEndpoint, resp: aiohttp.ClientResponse
     ) -> t.AsyncGenerator[t.Any, None]:
-        async for data in resp.content.iter_chunked(1024 * 8):
-            yield self._deserialize_output(Payload((data,), resp.headers), endpoint)
+        try:
+            async for data in resp.content.iter_chunked(1024 * 8):
+                yield self._deserialize_output(Payload((data,), resp.headers), endpoint)
+        finally:
+            # Close the connection if the reader stops early, so that the other service
+            # stops generating. It's a no-op when the response has been read to the end.
+            resp.close()
 
     async def _parse_file_response(
         self, endpoint: ClientEndpoint, resp: aiohttp.ClientResponse

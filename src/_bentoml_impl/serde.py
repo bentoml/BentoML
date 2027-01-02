@@ -68,6 +68,13 @@ class Serde(abc.ABC):
     @abc.abstractmethod
     def serialize_model(self, model: IODescriptor) -> Payload: ...
 
+    def serialize_stream_item(self, model: IODescriptor) -> bytes:
+        """Serialize an item of a stream to a single chunk.
+
+        There are no headers for each item, so the chunk must be self-contained.
+        """
+        return b"".join(self.serialize_model(model).data)
+
     @abc.abstractmethod
     def deserialize_model(self, payload: Payload, cls: type[T]) -> T: ...
 
@@ -250,6 +257,10 @@ class PickleSerde(GenericSerde, Serde):
     def serialize_model(self, model: IODescriptor) -> Payload:
         model_data = model.model_dump()
         return self.serialize_value(model_data)
+
+    def serialize_stream_item(self, model: IODescriptor) -> bytes:
+        # Keep the buffers in-band, their lengths can't be sent in the headers
+        return pickle.dumps(model.model_dump(), protocol=5)
 
     def deserialize_model(self, payload: Payload, cls: type[T]) -> T:
         obj = self.deserialize_value(payload)

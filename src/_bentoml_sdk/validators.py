@@ -246,7 +246,7 @@ class TensorSchema:
         if dtype is None:
             return None
         if self.format == "numpy-array":
-            return getattr(np, dtype)
+            return np.dtype(dtype)
         elif self.format == "tf-tensor":
             return getattr(tf, dtype)
         else:
@@ -255,10 +255,12 @@ class TensorSchema:
     def validate(self, obj: t.Any) -> t.Any:
         arr: t.Any
         if self.format == "numpy-array":
+            dtype = self.framework_dtype
             if isinstance(obj, np.ndarray):
-                return obj
-            arr = np.array(obj, dtype=self.framework_dtype)
-            if self.shape is not None:
+                arr = obj if dtype is None else obj.astype(dtype, copy=False)
+            else:
+                arr = np.array(obj, dtype=dtype)
+            if self.shape is not None and arr.shape != self.shape:
                 arr = arr.reshape(self.shape)
             return arr
         elif self.format == "tf-tensor":

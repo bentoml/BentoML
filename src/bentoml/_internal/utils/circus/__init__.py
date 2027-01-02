@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import contextlib
 import typing as t
+from threading import Event
 from threading import Thread
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 import attrs
 from circus.arbiter import Arbiter as _Arbiter
+from circus.exc import ConflictError
 
 if TYPE_CHECKING:
     from circus.sockets import CircusSocket
@@ -39,6 +41,7 @@ class ThreadedArbiter(Arbiter):
     def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
         super().__init__(*args, **kwargs)
         self._thread: Thread | None = None
+        self._loop_ready = Event()
 
     def start(self, cb: t.Callable[[t.Any], t.Any] | None = None) -> None:
         self._thread = Thread(target=self._worker, args=(cb,), daemon=True)
@@ -49,13 +52,24 @@ class ThreadedArbiter(Arbiter):
         self.loop = None
         self._ensure_ioloop()
         self.ctrl.loop = self.loop  # type: ignore[union-attr]
+        self._loop_ready.set()
         super().start(cb)
 
     def stop(self) -> None:
-        if self.loop is not None:
-            self.loop.add_callback(super().stop)  # type: ignore[union-attr]
-        if self._thread is not None:
-            self._thread.join()
+        if self._thread is None:
+            return
+        self._loop_ready.wait()
+        self.exit_stack.__exit__(None, None, None)
+        self.loop.add_callback(self._stop_when_idle)  # type: ignore[union-attr]
+        self._thread.join()
+
+    def _stop_when_idle(self) -> t.Any:
+        try:
+            return _Arbiter.stop(self)
+        except ConflictError:
+            # The arbiter is running another command, such as starting the watchers.
+            # The loop would never end if the stop command was dropped here.
+            self.loop.call_later(0.1, self._stop_when_idle)  # type: ignore[union-attr]
 
 
 def create_circus_socket_from_uri(

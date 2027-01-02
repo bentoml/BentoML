@@ -20,6 +20,10 @@
 {% block SETUP_BENTO_BASE_IMAGE %}
 FROM {{ __base_image__|normalize_line }} as base-container
 
+# The base image may set a non-root user, switch to root for the setup steps.
+# The container itself runs as the BentoML user, see SETUP_BENTO_ENTRYPOINT.
+USER root
+
 ENV LANG=C.UTF-8
 
 ENV LC_ALL=C.UTF-8
